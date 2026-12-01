@@ -1,0 +1,172 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using ReadyKvm.Core.Layout;
+
+namespace ReadyKvm.Core.Settings;
+
+public sealed class TrustedNetwork
+{
+    /// <summary>Windows network profile id (or a gateway fingerprint as fallback).</summary>
+    public string Id { get; set; } = string.Empty;
+
+    public string Name { get; set; } = string.Empty;
+
+    public DateTime AddedUtc { get; set; } = DateTime.UtcNow;
+}
+
+public sealed class KnownPeer
+{
+    public Guid Id { get; set; }
+
+    public string Name { get; set; } = string.Empty;
+
+    public string? LastAddress { get; set; }
+
+    public int Port { get; set; }
+
+    public DateTime LastConnectedUtc { get; set; }
+}
+
+/// <summary>A PC allowed to connect without asking, pinned to its identity key.</summary>
+public sealed class ApprovedPeer
+{
+    public Guid Id { get; set; }
+
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>Base64 identity public key. A device presenting the same id with another key is refused.</summary>
+    public string IdentityKey { get; set; } = string.Empty;
+
+    public DateTime ApprovedUtc { get; set; } = DateTime.UtcNow;
+
+    /// <summary>How it was approved, e.g. "Approved on this PC" or "Paired with the security key".</summary>
+    public string Method { get; set; } = string.Empty;
+}
+
+public sealed class BlockedPeer
+{
+    public Guid Id { get; set; }
+
+    public string Name { get; set; } = string.Empty;
+}
+
+public enum DisableTrigger
+{
+    /// <summary>Pause sharing whenever the app is running.</summary>
+    WhileRunning,
+
+    /// <summary>Pause sharing only while the app is the active (foreground) window.</summary>
+    WhileFocused,
+}
+
+public sealed class DisableRule
+{
+    /// <summary>Executable file name, e.g. "eldenring.exe". Matched case-insensitively.</summary>
+    public string ExeName { get; set; } = string.Empty;
+
+    public string DisplayName { get; set; } = string.Empty;
+
+    public string? ExecutablePath { get; set; }
+
+    public bool Enabled { get; set; } = true;
+
+    public DisableTrigger Trigger { get; set; } = DisableTrigger.WhileRunning;
+}
+
+/// <summary>All persisted settings. Treat instances from <see cref="SettingsStore.Current"/> as read-only snapshots.</summary>
+public sealed class AppSettings
+{
+    public static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    public int SchemaVersion { get; set; } = 2;
+
+    public Guid MachineId { get; set; } = Guid.NewGuid();
+
+    public string? MachineNameOverride { get; set; }
+
+    /// <summary>The security key, encrypted for the current Windows user with DPAPI.</summary>
+    public string? ProtectedSecurityKey { get; set; }
+
+    [JsonIgnore]
+    public string SecurityKey { get; set; } = string.Empty;
+
+    /// <summary>This PC's identity private key (PKCS#8), encrypted for the current Windows user with DPAPI.</summary>
+    public string? ProtectedIdentityKey { get; set; }
+
+    [JsonIgnore]
+    public byte[] IdentityKey { get; set; } = Array.Empty<byte>();
+
+    public int TcpPort { get; set; } = 51900;
+
+    public int DiscoveryPort { get; set; } = 51901;
+
+    // Trusted network
+    public bool TrustedNetworkEnabled { get; set; }
+
+    public List<TrustedNetwork> TrustedNetworks { get; set; } = new();
+
+    // Peers
+    public List<KnownPeer> KnownPeers { get; set; } = new();
+
+    public List<BlockedPeer> BlockedPeers { get; set; } = new();
+
+    public List<ApprovedPeer> ApprovedPeers { get; set; } = new();
+
+    public LayoutState Layout { get; set; } = new();
+
+    // Sharing
+    public bool ShareClipboard { get; set; } = true;
+
+    public bool ShareClipboardText { get; set; } = true;
+
+    public bool ShareClipboardImages { get; set; } = true;
+
+    public bool ShareClipboardFiles { get; set; } = true;
+
+    public int MaxClipboardFilesMb { get; set; } = 500;
+
+    public bool DragDropEnabled { get; set; } = true;
+
+    public int MaxDragDropMb { get; set; } = 4096;
+
+    public string? ReceivedFilesFolder { get; set; }
+
+    // Auto-disable
+    public bool AutoDisableEnabled { get; set; } = true;
+
+    public List<DisableRule> DisableRules { get; set; } = new();
+
+    // General
+    public bool StartWithWindows { get; set; }
+
+    public bool StartMinimized { get; set; }
+
+    public bool HotkeysEnabled { get; set; } = true;
+
+    public bool BlockCornerSwitching { get; set; } = true;
+
+    public bool ShowNotifications { get; set; } = true;
+
+    /// <summary>Ask GitHub twice a day whether a newer version exists.</summary>
+    public bool CheckForUpdates { get; set; } = true;
+
+    [JsonIgnore]
+    public string MachineName => string.IsNullOrWhiteSpace(MachineNameOverride) ? Environment.MachineName : MachineNameOverride!;
+
+    [JsonIgnore]
+    public string EffectiveReceivedFolder => string.IsNullOrWhiteSpace(ReceivedFilesFolder)
+        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "Ready KVM")
+        : ReceivedFilesFolder!;
+
+    public AppSettings Clone()
+    {
+        var copy = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(this, JsonOptions), JsonOptions)!;
+        copy.SecurityKey = SecurityKey;
+        copy.IdentityKey = IdentityKey;
+        return copy;
+    }
+}

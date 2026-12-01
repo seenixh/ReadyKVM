@@ -1,0 +1,93 @@
+<Window x:Class="ReadyKvm.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Ready KVM"
+        Icon="Assets/readykvm.ico"
+        ThemeMode="System"
+        Width="1080" Height="740" MinWidth="880" MinHeight="600"
+        WindowStartupLocation="CenterScreen">
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="256" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- ============ Sidebar ============ -->
+        <Grid Grid.Column="0" Margin="12,4,10,14">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <StackPanel Orientation="Horizontal" Margin="10,10,0,22">
+                <Image Source="Assets/readykvm.png" Width="30" Height="30" RenderOptions.BitmapScalingMode="HighQuality" />
+                <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="Ready KVM" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                    <TextBlock Text="One keyboard &amp; mouse, every PC" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </StackPanel>
+
+            <StackPanel Grid.Row="1">
+                <RadioButton x:Name="NavDevices" Style="{StaticResource NavItem}" Tag="&#xE7F4;" Content="Devices" GroupName="Nav" Checked="Nav_Checked" />
+                <RadioButton x:Name="NavSharing" Style="{StaticResource NavItem}" Tag="&#xE77F;" Content="Clipboard &amp; files" GroupName="Nav" Checked="Nav_Checked" />
+                <RadioButton x:Name="NavAutoDisable" Style="{StaticResource NavItem}" Tag="&#xE7FC;" Content="Auto-disable" GroupName="Nav" Checked="Nav_Checked" />
+                <RadioButton x:Name="NavSecurity" Style="{StaticResource NavItem}" Tag="&#xEA18;" Content="Network &amp; security" GroupName="Nav" Checked="Nav_Checked" />
+                <RadioButton x:Name="NavSettings" Style="{StaticResource NavItem}" Tag="&#xE713;" Content="Settings" GroupName="Nav" Checked="Nav_Checked" />
+            </StackPanel>
+
+            <!-- Status card -->
+            <Border Grid.Row="2" Style="{StaticResource Card}" Padding="14,12">
+                <StackPanel>
+                    <Button Style="{StaticResource SubtleButton}" HorizontalAlignment="Left" Padding="6,4" Margin="-6,-4,0,8"
+                            Click="Update_Click" Visibility="{Binding UpdateAvailable, Converter={StaticResource BoolToVisibility}}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE896;" Style="{StaticResource Glyph}" FontSize="13"
+                                       Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                            <TextBlock Text="{Binding UpdateHint}" Margin="8,0,0,0" FontSize="12"
+                                       Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                        </StackPanel>
+                    </Button>
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse x:Name="StatusDot" Width="10" Height="10" VerticalAlignment="Center" Fill="{DynamicResource SystemFillColorSuccessBrush}" />
+                        <TextBlock Text="{Binding StatusTitle}" Margin="9,0,0,0" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" MaxWidth="180" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding StatusDetail}" Style="{StaticResource CardDescription}" Margin="19,4,0,10" />
+                    <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding IsPaused}" HorizontalAlignment="Left" Margin="0">
+                        <CheckBox.Template>
+                            <ControlTemplate TargetType="CheckBox">
+                                <Border x:Name="Bg" CornerRadius="5" Padding="10,6" Cursor="Hand"
+                                        Background="{DynamicResource ControlFillColorDefaultBrush}"
+                                        BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock x:Name="Icon" Text="&#xE769;" Style="{StaticResource Glyph}" FontSize="12" />
+                                        <TextBlock x:Name="Label" Text="Pause sharing" Margin="8,0,0,0" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                    </StackPanel>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsChecked" Value="True">
+                                        <Setter TargetName="Icon" Property="Text" Value="&#xE768;" />
+                                        <Setter TargetName="Label" Property="Text" Value="Resume sharing" />
+                                    </Trigger>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="Bg" Property="Background" Value="{DynamicResource ControlFillColorSecondaryBrush}" />
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </CheckBox.Template>
+                    </CheckBox>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- ============ Page ============ -->
+        <Border Grid.Column="1" CornerRadius="8,0,0,0" BorderThickness="1,1,0,0"
+                Background="{DynamicResource LayerFillColorDefaultBrush}"
+                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+            <ScrollViewer x:Name="PageScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <ContentControl x:Name="PageHost" Margin="40,32,40,40" MaxWidth="980" Focusable="False" />
+            </ScrollViewer>
+        </Border>
+    </Grid>
+</Window>

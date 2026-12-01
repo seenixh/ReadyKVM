@@ -1,0 +1,122 @@
+<UserControl x:Class="ReadyKvm.App.Views.SharingView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel>
+        <TextBlock Text="Clipboard &amp; files" Style="{StaticResource PageTitle}" />
+        <TextBlock Style="{StaticResource PageSubtitle}"
+                   Text="Copy on one PC and paste on another, or drag files straight across the screen edge." />
+
+        <!-- ================= Clipboard ================= -->
+        <TextBlock Text="Shared clipboard" Style="{StaticResource SectionHeader}" />
+        <Border Style="{StaticResource Card}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="&#xE77F;" Style="{StaticResource Glyph}" FontSize="18" Margin="2,0,18,0" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="Share clipboard between PCs" Style="{StaticResource CardTitle}" />
+                    <TextBlock Text="Whatever you copy is ready to paste on your other PCs." Style="{StaticResource CardDescription}" />
+                </StackPanel>
+                <CheckBox Grid.Column="2" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding ShareClipboard}" />
+            </Grid>
+        </Border>
+
+        <StackPanel Margin="44,0,0,0" IsEnabled="{Binding ShareClipboard}">
+            <Border Style="{StaticResource Card}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="Text and formatted text" Style="{StaticResource CardTitle}" />
+                        <TextBlock Text="Plain text, rich text and HTML keep their formatting." Style="{StaticResource CardDescription}" />
+                    </StackPanel>
+                    <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding ShareText}" />
+                </Grid>
+            </Border>
+            <Border Style="{StaticResource Card}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="Images" Style="{StaticResource CardTitle}" />
+                        <TextBlock Text="Screenshots and copied pictures (up to 24 MB)." Style="{StaticResource CardDescription}" />
+                    </StackPanel>
+                    <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding ShareImages}" />
+                </Grid>
+            </Border>
+            <Border Style="{StaticResource Card}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="Files and folders" Style="{StaticResource CardTitle}" />
+                        <TextBlock Style="{StaticResource CardDescription}"
+                                   Text="Copied files are sent when the pointer arrives on another PC, so you can paste them there in File Explorer." />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,24,0">
+                        <TextBlock Text="Up to" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        <TextBox Width="76" Margin="8,0" Text="{Binding MaxClipboardFilesMb, UpdateSourceTrigger=LostFocus}" IsEnabled="{Binding ShareFiles}" />
+                        <TextBlock Text="MB" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                    <CheckBox Grid.Column="2" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding ShareFiles}" />
+                </Grid>
+            </Border>
+        </StackPanel>
+
+        <!-- ================= Drag and drop ================= -->
+        <TextBlock Text="Drag and drop" Style="{StaticResource SectionHeader}" />
+        <Border Style="{StaticResource Card}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="&#xE8B7;" Style="{StaticResource Glyph}" FontSize="18" Margin="2,0,18,0" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="Drag files between PCs" Style="{StaticResource CardTitle}" />
+                    <TextBlock Style="{StaticResource CardDescription}"
+                               Text="Drag files from File Explorer or the desktop across the screen edge and drop them anywhere on the other PC. If you let go before they arrive, they're saved to the folder below." />
+                </StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,24,0">
+                    <TextBlock Text="Up to" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <TextBox Width="76" Margin="8,0" Text="{Binding MaxDragDropMb, UpdateSourceTrigger=LostFocus}" IsEnabled="{Binding DragDropEnabled}" />
+                    <TextBlock Text="MB" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+                <CheckBox Grid.Column="3" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding DragDropEnabled}" />
+            </Grid>
+        </Border>
+
+        <!-- ================= Received folder ================= -->
+        <TextBlock Text="Received files" Style="{StaticResource SectionHeader}" />
+        <Border Style="{StaticResource Card}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="&#xE838;" Style="{StaticResource Glyph}" FontSize="18" Margin="2,0,18,0" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="Save received files to" Style="{StaticResource CardTitle}" />
+                    <TextBlock Text="{Binding ReceivedFolder}" Style="{StaticResource CardDescription}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+                    <Button Content="Open" Command="{Binding OpenFolderCommand}" />
+                    <Button Content="Change…" Margin="8,0,0,0" Command="{Binding ChangeFolderCommand}" />
+                </StackPanel>
+            </Grid>
+        </Border>
+    </StackPanel>
+</UserControl>

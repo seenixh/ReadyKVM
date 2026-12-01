@@ -1,0 +1,164 @@
+<UserControl x:Class="ReadyKvm.App.Views.AutoDisableView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel>
+        <TextBlock Text="Auto-disable" Style="{StaticResource PageTitle}" />
+        <TextBlock Style="{StaticResource PageSubtitle}"
+                   Text="Step aside automatically while certain apps run, like games that need full control of the mouse or use anti-cheat. Sharing comes back on by itself when they close." />
+
+        <!-- Status banner -->
+        <Border Margin="0,24,0,0" CornerRadius="8" BorderThickness="1" Padding="16,14"
+                Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Border x:Name="BannerIcon" Width="36" Height="36" CornerRadius="18" Background="{DynamicResource SystemFillColorSuccessBrush}">
+                    <TextBlock x:Name="BannerGlyph" Text="&#xE73E;" Style="{StaticResource Glyph}" Foreground="White" FontSize="16" />
+                </Border>
+                <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding StatusTitle}" Style="{StaticResource CardTitle}" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding StatusDetail}" Style="{StaticResource CardDescription}" />
+                </StackPanel>
+            </Grid>
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsPausedNow}" Value="True">
+                            <Setter Property="BorderBrush" Value="{DynamicResource SystemFillColorCautionBrush}" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+        </Border>
+
+        <Border Style="{StaticResource Card}" Margin="0,4,0,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="&#xE7FC;" Style="{StaticResource Glyph}" FontSize="18" Margin="2,0,18,0" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="Pause sharing while listed apps run" Style="{StaticResource CardTitle}" />
+                    <TextBlock Style="{StaticResource CardDescription}"
+                               Text="Ready KVM removes its input hooks on this PC and your other PCs skip it until the app closes." />
+                </StackPanel>
+                <CheckBox Grid.Column="2" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding Enabled}" />
+            </Grid>
+        </Border>
+
+        <!-- ================= Apps ================= -->
+        <Grid Margin="0,24,0,8">
+            <TextBlock Text="Apps and games" Style="{StaticResource SectionHeader}" Margin="2,0,0,0" VerticalAlignment="Center" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Style="{DynamicResource AccentButtonStyle}" Command="{Binding OpenPickerCommand}">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE710;" Style="{StaticResource Glyph}" FontSize="12" Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+                        <TextBlock Text="Add a running app" Margin="8,0,0,0" />
+                    </StackPanel>
+                </Button>
+                <Button Content="Browse for an app…" Margin="8,0,0,0" Command="{Binding BrowseCommand}" />
+            </StackPanel>
+        </Grid>
+
+        <!-- Running-app picker -->
+        <Border Style="{StaticResource Card}" Padding="16" Margin="0,0,0,12"
+                Visibility="{Binding IsPickerOpen, Converter={StaticResource BoolToVisibility}}">
+            <StackPanel>
+                <Grid>
+                    <TextBlock Text="Choose an app that's running now" Style="{StaticResource CardTitle}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <Button HorizontalAlignment="Right" Style="{StaticResource SubtleButton}" Command="{Binding ClosePickerCommand}" ToolTip="Close">
+                        <TextBlock Text="&#xE711;" Style="{StaticResource Glyph}" FontSize="12" />
+                    </Button>
+                </Grid>
+                <TextBox Margin="0,10,0,10" Text="{Binding PickerFilter, UpdateSourceTrigger=PropertyChanged}" ToolTip="Filter by name" />
+                <TextBlock Text="Loading apps…" Style="{StaticResource CardDescription}"
+                           Visibility="{Binding PickerLoading, Converter={StaticResource BoolToVisibility}}" />
+                <ScrollViewer MaxHeight="280" VerticalScrollBarVisibility="Auto">
+                    <ItemsControl ItemsSource="{Binding RunningAppsView}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Button Style="{StaticResource SubtleButton}" HorizontalContentAlignment="Stretch" Padding="8,6"
+                                        Command="{Binding DataContext.AddRunningCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                        CommandParameter="{Binding}">
+                                    <Grid Width="640">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Image Source="{Binding Icon}" Width="24" Height="24" />
+                                        <StackPanel Grid.Column="1" Margin="12,0,0,0">
+                                            <TextBlock Text="{Binding DisplayName}" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                            <TextBlock FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis">
+                                                <Run Text="{Binding ExeName, Mode=OneWay}" /><Run Text="  ·  " /><Run Text="{Binding WindowTitle, Mode=OneWay}" />
+                                            </TextBlock>
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="2" Text="Add" VerticalAlignment="Center" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                                    </Grid>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </StackPanel>
+        </Border>
+
+        <Border Style="{StaticResource Card}" Padding="20" Visibility="{Binding NoRules, Converter={StaticResource BoolToVisibility}}">
+            <StackPanel>
+                <TextBlock Text="No apps yet" Style="{StaticResource CardTitle}" FontWeight="SemiBold" />
+                <TextBlock Style="{StaticResource CardDescription}" Margin="0,4,0,0"
+                           Text="Add a game or app. Ready KVM pauses mouse and keyboard sharing on this PC while it runs." />
+            </StackPanel>
+        </Border>
+
+        <ItemsControl ItemsSource="{Binding Rules}">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Border x:Name="Row" Style="{StaticResource Card}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Grid Width="32" Height="32" Margin="0,0,14,0">
+                                <Image Source="{Binding Icon}" Width="28" Height="28" Visibility="{Binding HasIcon, Converter={StaticResource BoolToVisibility}}" />
+                                <Border CornerRadius="6" Background="{DynamicResource ControlAltFillColorSecondaryBrush}"
+                                        Visibility="{Binding NoIcon, Converter={StaticResource BoolToVisibility}}">
+                                    <TextBlock Text="&#xE7FC;" Style="{StaticResource Glyph}" FontSize="14" />
+                                </Border>
+                            </Grid>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="{Binding DisplayName}" Style="{StaticResource CardTitle}" />
+                                    <Border Style="{StaticResource Pill}" Margin="10,0,0,0" Background="{DynamicResource SystemFillColorCautionBrush}"
+                                            Visibility="{Binding IsActive, Converter={StaticResource BoolToVisibility}}">
+                                        <TextBlock Text="Running now" FontSize="11" Foreground="Black" />
+                                    </Border>
+                                </StackPanel>
+                                <TextBlock Text="{Binding ExeName}" Style="{StaticResource CardDescription}" />
+                            </StackPanel>
+                            <ComboBox Grid.Column="2" Width="170" Margin="12,0,20,0" VerticalAlignment="Center" SelectedIndex="{Binding TriggerIndex}">
+                                <ComboBoxItem Content="While it's running" />
+                                <ComboBoxItem Content="While it's in focus" />
+                            </ComboBox>
+                            <CheckBox Grid.Column="3" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding Enabled}" />
+                            <Button Grid.Column="4" Margin="12,0,0,0" Style="{StaticResource SubtleButton}" ToolTip="Remove"
+                                    Command="{Binding DataContext.RemoveCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                    CommandParameter="{Binding}">
+                                <TextBlock Text="&#xE74D;" Style="{StaticResource Glyph}" FontSize="14" />
+                            </Button>
+                        </Grid>
+                    </Border>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+    </StackPanel>
+</UserControl>

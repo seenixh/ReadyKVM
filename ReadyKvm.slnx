@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ReadyKvm.App/ReadyKvm.App.csproj" />
+    <Project Path="src/ReadyKvm.Core/ReadyKvm.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ReadyKvm.Core.Tests/ReadyKvm.Core.Tests.csproj" />
+  </Folder>
+</Solution>

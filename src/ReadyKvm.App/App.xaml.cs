@@ -1,0 +1,324 @@
+using System.IO;
+using System.Windows;
+using ReadyKvm.App.Services;
+using ReadyKvm.App.ViewModels;
+using ReadyKvm.Core;
+using ReadyKvm.Core.Diagnostics;
+using Microsoft.Win32;
+
+namespace ReadyKvm.App;
+
+/// <summary>
+/// Command line:
+///   --minimized            start in the notification area
+///   --profile NAME         separate settings (lets two copies run on one PC for testing)
+///   --port N               TCP port for connections (default 51900)
+///   --discovery-port N     UDP port for discovery (default 51901)
+///   --local-only           accept connections from this PC only, no LAN discovery (diagnostics)
+///   --page NAME            open on a page: devices, sharing, autodisable, security, settings
+/// </summary>
+public partial class App : Application
+{
+    private Mutex? _singleInstance;
+    private EventWaitHandle? _showSignal;
+    private RegisteredWaitHandle? _showWait;
+    private ReadyKvmHost? _host;
+    private TrayIcon? _tray;
+    private MainWindow? _window;
+    private ShellViewModel? _shell;
+    private WpfClipboard? _clipboard;
+    private string? _profile;
+    private bool _toldAboutTray;
+    private readonly Dictionary<Guid, ApprovalWindow> _approvalWindows = new();
+    private UpdateService? _updates;
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        var minimized = false;
+        var localOnly = false;
+        string? startPage = null;
+        int? port = null, discoveryPort = null;
+        for (var i = 0; i < e.Args.Length; i++)
+        {
+            switch (e.Args[i].ToLowerInvariant())
+            {
+                case "--minimized":
+                    minimized = true;
+                    break;
+                case "--local-only":
+                    localOnly = true;
+                    break;
+                case "--page" when i + 1 < e.Args.Length:
+                    startPage = e.Args[++i].ToLowerInvariant();
+                    break;
+                case "--profile" when i + 1 < e.Args.Length:
+                    _profile = string.Concat(e.Args[++i].Where(char.IsLetterOrDigit));
+                    break;
+                case "--port" when i + 1 < e.Args.Length && int.TryParse(e.Args[i + 1], out var p):
+                    port = p;
+                    i++;
+                    break;
+                case "--discovery-port" when i + 1 < e.Args.Length && int.TryParse(e.Args[i + 1], out var d):
+                    discoveryPort = d;
+                    i++;
+                    break;
+            }
+        }
+
+        if (string.IsNullOrEmpty(_profile))
+        {
+            _profile = null;
+        }
+
+        var instance = "Ready KVM-" + (_profile ?? "default");
+        _singleInstance = new Mutex(true, $"Local\\{instance}", out var isFirst);
+        _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, $"Local\\{instance}-show");
+        if (!isFirst)
+        {
+            // Already running: bring the existing window forward instead.
+            _showSignal.Set();
+            Shutdown();
+            return;
+        }
+
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var root = Path.Combine(localAppData, "Ready KVM");
+        string? migrationNote = null;
+        if (!localOnly) // diagnostic runs leave the real installation alone
+        {
+            LegacyMigration.OfferToCloseOldVersion();
+            migrationNote = LegacyMigration.MigrateData(localAppData, root);
+        }
+        var dataDirectory = _profile is null ? root : Path.Combine(root, "profiles", _profile);
+        Log.Initialize(Path.Combine(dataDirectory, "logs"));
+        if (migrationNote is not null)
+        {
+            Log.Info(migrationNote);
+        }
+
+        DispatcherUnhandledException += (_, args) =>
+        {
+            Log.Error("Unhandled UI error", args.Exception);
+            args.Handled = true;
+        };
+        AppDomain.CurrentDomain.UnhandledException += (_, args) => Log.Error("Fatal error", args.ExceptionObject as Exception);
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            Log.Error("Background task error", args.Exception);
+            args.SetObserved();
+        };
+
+        var bridge = new DesktopBridge(Dispatcher);
+        _clipboard = new WpfClipboard(Dispatcher);
+        _clipboard.Attach();
+
+        _host = new ReadyKvmHost(dataDirectory);
+        try
+        {
+            _host.Start(bridge, _clipboard, enableDiscovery: true, configure: port is null && discoveryPort is null ? null : s =>
+            {
+                if (port is int tcp)
+                {
+                    s.TcpPort = tcp;
+                }
+
+                if (discoveryPort is int udp)
+                {
+                    s.DiscoveryPort = udp;
+                }
+            }, localOnly: localOnly);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Ready KVM could not start", ex);
+            MessageBox.Show($"Ready KVM could not start:\n\n{ex.Message}", "Ready KVM", MessageBoxButton.OK, MessageBoxImage.Error);
+            Shutdown();
+            return;
+        }
+
+        bridge.Engine = _host.Engine;
+        bridge.NotificationHandler = (title, message, path) => Dispatcher.BeginInvoke(() =>
+        {
+            if (_host.Settings.Current.ShowNotifications || path is not null)
+            {
+                _tray?.ShowNotification(title, message, path);
+            }
+        });
+
+        SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        SystemEvents.SessionSwitch += OnSessionSwitch;
+
+        if (!localOnly)
+        {
+            StartupRegistration.Refresh(_profile); // keeps the path current if the app moved
+        }
+
+        _updates = new UpdateService(_host);
+        _shell = new ShellViewModel(_host, Dispatcher, _profile, _updates);
+        _tray = new TrayIcon(ShowWindow, paused => _host.SetManualPause(paused), () => _host.Engine.ReturnHome(), ExitApp);
+        _updates.UpdateFound += update => Dispatcher.BeginInvoke(() => _tray?.ShowNotification(
+            $"Ready KVM {update.Version.ToString(3)} is available",
+            "Open Settings to download and install it.",
+            null,
+            () =>
+            {
+                ShowWindow();
+                _window?.ShowPage("settings");
+            }));
+        if (!localOnly)
+        {
+            _updates.Start();
+        }
+        _shell.Refreshed += () => _tray.SetStatus(_shell.TrayStatus, _shell.IsPaused);
+        _tray.SetStatus(_shell.TrayStatus, _shell.IsPaused);
+
+        _window = new MainWindow(_shell);
+        if (_profile is not null)
+        {
+            _window.Title = $"Ready KVM ({_profile})";
+        }
+
+        if (startPage is not null)
+        {
+            _window.ShowPage(startPage);
+        }
+
+        _window.HiddenToTray += () =>
+        {
+            if (!_toldAboutTray)
+            {
+                _toldAboutTray = true;
+                _tray.ShowNotification("Ready KVM is still running", "Sharing keeps working in the background. Open Ready KVM from the notification area.", null);
+            }
+        };
+
+        // New PCs on the trusted network must be approved here once.
+        _host.Peers.ApprovalRequested += approval => Dispatcher.BeginInvoke(() => ShowApproval(approval));
+        _host.Peers.ApprovalsChanged += () => Dispatcher.BeginInvoke(SyncApprovalWindows);
+        foreach (var approval in _host.Peers.PendingApprovals)
+        {
+            ShowApproval(approval);
+        }
+
+        _showWait = ThreadPool.RegisterWaitForSingleObject(
+            _showSignal, (_, _) => Dispatcher.BeginInvoke(ShowWindow), null, Timeout.Infinite, executeOnlyOnce: false);
+
+        if (!minimized && !_host.Settings.Current.StartMinimized)
+        {
+            ShowWindow();
+        }
+
+#if DEBUG
+        if (e.Args.Contains("--preview-approval"))
+        {
+            // Design check only: the prompt with sample data. Buttons act on a PC id that doesn't exist.
+            new ApprovalWindow(new ReadyKvm.Core.Net.PendingApproval(Guid.NewGuid()), _host.Peers)
+                .ShowPreview("LIVING-ROOM-PC", "192.168.1.50", "482 913");
+        }
+#endif
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        SystemEvents.SessionSwitch -= OnSessionSwitch;
+        _showWait?.Unregister(null);
+        _updates?.Dispose();
+        _tray?.Dispose();
+        try
+        {
+            _host?.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(3));
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Shutdown error", ex);
+        }
+
+        _clipboard?.Dispose();
+        Log.Info("Ready KVM stopped");
+        Log.Flush(TimeSpan.FromSeconds(1));
+        base.OnExit(e);
+    }
+
+    private void ShowWindow()
+    {
+        if (_window is null)
+        {
+            return;
+        }
+
+        _window.Show();
+        if (_window.WindowState == WindowState.Minimized)
+        {
+            _window.WindowState = WindowState.Normal;
+        }
+
+        _window.Activate();
+    }
+
+    private void ShowApproval(ReadyKvm.Core.Net.PendingApproval approval)
+    {
+        if (_host is null)
+        {
+            return;
+        }
+
+        if (_approvalWindows.TryGetValue(approval.PeerId, out var open))
+        {
+            open.Activate();
+            return;
+        }
+
+        if (_host.Peers.PendingApprovals.All(p => p.PeerId != approval.PeerId))
+        {
+            return; // already handled
+        }
+
+        var window = new ApprovalWindow(approval, _host.Peers);
+        window.Closed += (_, _) => _approvalWindows.Remove(approval.PeerId);
+        _approvalWindows[approval.PeerId] = window;
+        window.Show();
+        window.Activate();
+        _tray?.ShowNotification(
+            "A new PC wants to connect",
+            $"{approval.PeerName} is asking to connect. Check that both PCs show the same code, then allow or block it.",
+            null);
+    }
+
+    /// <summary>Closes prompts that were answered elsewhere (Devices page) or whose PC went away.</summary>
+    private void SyncApprovalWindows()
+    {
+        if (_host is null)
+        {
+            return;
+        }
+
+        var pending = _host.Peers.PendingApprovals.Select(p => p.PeerId).ToHashSet();
+        foreach (var (id, window) in _approvalWindows.ToList())
+        {
+            if (!pending.Contains(id))
+            {
+                window.Dismiss();
+            }
+        }
+    }
+
+    private void ExitApp()
+    {
+        _window?.CloseForExit();
+        Shutdown();
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e) => _host?.Engine.RefreshDisplays();
+
+    private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
+    {
+        // Locking the PC: bring the pointer home so input isn't left going to another PC.
+        if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.ConsoleDisconnect or SessionSwitchReason.RemoteConnect)
+        {
+            _host?.Engine.ReturnHome();
+        }
+    }
+}

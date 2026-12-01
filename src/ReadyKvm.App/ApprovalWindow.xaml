@@ -1,0 +1,41 @@
+<Window x:Class="ReadyKvm.App.ApprovalWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Ready KVM · New PC"
+        Icon="Assets/readykvm.ico"
+        ThemeMode="System"
+        Width="470" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen" Topmost="True" ShowInTaskbar="True">
+    <StackPanel Margin="26,24,26,22">
+        <StackPanel Orientation="Horizontal">
+            <Border Width="44" Height="44" CornerRadius="10" Background="{StaticResource BrandGradient}">
+                <TextBlock Text="&#xE7F4;" Style="{StaticResource Glyph}" Foreground="White" FontSize="20" />
+            </Border>
+            <StackPanel Margin="14,0,0,0" VerticalAlignment="Center">
+                <TextBlock Text="A new PC wants to connect" FontSize="18" FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                <TextBlock x:Name="PeerLine" FontSize="13" Margin="0,2,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+        </StackPanel>
+
+        <TextBlock x:Name="Explanation" Margin="0,18,0,0" TextWrapping="Wrap" FontSize="13"
+                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+
+        <Border Margin="0,16,0,0" Padding="16,12" CornerRadius="8" Background="{DynamicResource SubtleFillColorSecondaryBrush}">
+            <StackPanel>
+                <TextBlock Text="Verification code" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                <TextBlock x:Name="CodeText" FontFamily="Consolas" FontSize="32" FontWeight="SemiBold" Margin="0,2,0,2"
+                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                <TextBlock x:Name="CodeHint" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+        </Border>
+
+        <Grid Margin="0,22,0,0">
+            <Button Content="Block" HorizontalAlignment="Left" Click="Block_Click" ToolTip="Never let this PC connect" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="Not now" Click="NotNow_Click" ToolTip="Ignore it until Ready KVM restarts" />
+                <Button Content="Allow" Margin="8,0,0,0" MinWidth="90" Style="{DynamicResource AccentButtonStyle}" Click="Allow_Click" />
+            </StackPanel>
+        </Grid>
+    </StackPanel>
+</Window>

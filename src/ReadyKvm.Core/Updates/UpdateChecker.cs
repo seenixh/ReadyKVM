@@ -1,0 +1,177 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace ReadyKvm.Core.Updates;
+
+/// <summary>Where Ready KVM lives on GitHub.</summary>
+public static class AppLinks
+{
+    public const string Owner = "seenixh";
+    public const string Repository = "ReadyKVM";
+    public const string RepositoryUrl = $"https://github.com/{Owner}/{Repository}";
+    public const string ReleasesUrl = $"{RepositoryUrl}/releases";
+    public const string LatestReleaseApi = $"https://api.github.com/repos/{Owner}/{Repository}/releases/latest";
+
+    /// <summary>Only installers published on this repository's releases are downloaded.</summary>
+    public const string DownloadPrefix = $"{RepositoryUrl}/releases/download/";
+}
+
+/// <summary>A newer release found on GitHub.</summary>
+public sealed record UpdateInfo(
+    Version Version,
+    string Tag,
+    string ReleaseUrl,
+    string? InstallerUrl,
+    string? InstallerName,
+    string? InstallerSha256);
+
+/// <summary>
+/// Asks GitHub for the latest Ready KVM release and downloads its installer. The request carries no
+/// information about the user or their PCs: just the app name and version in the User-Agent, which GitHub requires.
+/// </summary>
+public sealed class UpdateChecker
+{
+    private static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(20);
+    private readonly HttpClient _http;
+    private readonly Version _current;
+
+    public UpdateChecker(HttpClient http, Version current)
+    {
+        _http = http;
+        _current = Normalize(current);
+    }
+
+    public Version CurrentVersion => _current;
+
+    /// <summary>Returns the newer release, or null when this version is the latest (or there are no releases yet).</summary>
+    public async Task<UpdateInfo?> CheckAsync(CancellationToken ct)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(CheckTimeout);
+        using var request = new HttpRequestMessage(HttpMethod.Get, AppLinks.LatestReleaseApi);
+        request.Headers.UserAgent.Add(new ProductInfoHeaderValue("ReadyKVM", _current.ToString(3)));
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+
+        using var response = await _http.SendAsync(request, timeout.Token).ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null; // no releases published yet
+        }
+
+        response.EnsureSuccessStatusCode();
+        await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
+        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: timeout.Token).ConfigureAwait(false);
+        return Evaluate(document.RootElement, _current);
+    }
+
+    /// <summary>Reads a GitHub "latest release" response and returns it if it is newer than <paramref name="current"/>.</summary>
+    public static UpdateInfo? Evaluate(JsonElement release, Version current)
+    {
+        if (GetBool(release, "draft") || GetBool(release, "prerelease"))
+        {
+            return null;
+        }
+
+        var tag = GetString(release, "tag_name");
+        if (tag is null || ParseTag(tag) is not { } version || version <= Normalize(current))
+        {
+            return null;
+        }
+
+        string? installerUrl = null, installerName = null, sha256 = null;
+        if (release.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var asset in assets.EnumerateArray())
+            {
+                var name = GetString(asset, "name");
+                var url = GetString(asset, "browser_download_url");
+                if (name is null || url is null
+                    || !name.StartsWith("ReadyKVM-Setup", StringComparison.OrdinalIgnoreCase)
+                    || !name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                    || !url.StartsWith(AppLinks.DownloadPrefix, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                installerName = name;
+                installerUrl = url;
+                var digest = GetString(asset, "digest");
+                sha256 = digest is not null && digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) ? digest[7..] : null;
+                break;
+            }
+        }
+
+        var releaseUrl = GetString(release, "html_url") is { } html && html.StartsWith(AppLinks.RepositoryUrl, StringComparison.Ordinal)
+            ? html
+            : AppLinks.ReleasesUrl;
+        return new UpdateInfo(version, tag, releaseUrl, installerUrl, installerName, sha256);
+    }
+
+    /// <summary>Parses tags like "v1.2.3" or "1.2".</summary>
+    public static Version? ParseTag(string tag)
+    {
+        var text = tag.Trim().TrimStart('v', 'V');
+        var dash = text.IndexOfAny(['-', '+']);
+        if (dash >= 0)
+        {
+            text = text[..dash];
+        }
+
+        return Version.TryParse(text, out var version) ? Normalize(version) : null;
+    }
+
+    /// <summary>Downloads the release's installer into <paramref name="directory"/> and verifies its checksum when GitHub provides one.</summary>
+    public async Task<string> DownloadInstallerAsync(UpdateInfo update, string directory, IProgress<double>? progress, CancellationToken ct)
+    {
+        if (update.InstallerUrl is null || update.InstallerName is null || !update.InstallerUrl.StartsWith(AppLinks.DownloadPrefix, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("This release has no installer to download.");
+        }
+
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, Path.GetFileName(update.InstallerName));
+        using var request = new HttpRequestMessage(HttpMethod.Get, update.InstallerUrl);
+        request.Headers.UserAgent.Add(new ProductInfoHeaderValue("ReadyKVM", _current.ToString(3)));
+        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+
+        var total = response.Content.Headers.ContentLength ?? 0;
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        await using (var source = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
+        await using (var target = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+        {
+            var buffer = new byte[81920];
+            long received = 0;
+            int read;
+            while ((read = await source.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+            {
+                await target.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                hash.AppendData(buffer, 0, read);
+                received += read;
+                if (total > 0)
+                {
+                    progress?.Report(received / (double)total);
+                }
+            }
+        }
+
+        var actual = Convert.ToHexString(hash.GetHashAndReset());
+        if (update.InstallerSha256 is { } expected && !string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
+        {
+            File.Delete(path);
+            throw new InvalidDataException("The downloaded installer doesn't match the checksum published on GitHub, so it was deleted.");
+        }
+
+        return path;
+    }
+
+    private static Version Normalize(Version v) => new(v.Major, Math.Max(v.Minor, 0), Math.Max(v.Build, 0));
+
+    private static string? GetString(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    private static bool GetBool(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
+}

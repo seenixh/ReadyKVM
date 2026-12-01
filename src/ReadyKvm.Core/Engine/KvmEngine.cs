@@ -1,0 +1,1295 @@
+using ReadyKvm.Core.Diagnostics;
+using ReadyKvm.Core.Geometry;
+using ReadyKvm.Core.Input;
+using ReadyKvm.Core.Layout;
+using ReadyKvm.Core.Native;
+using ReadyKvm.Core.Net;
+using ReadyKvm.Core.Protocol;
+using ReadyKvm.Core.Settings;
+using ReadyKvm.Core.Transfer;
+
+namespace ReadyKvm.Core.Engine;
+
+/// <summary>
+/// The keyboard/mouse switching brain.
+/// <para>
+/// As the <b>controller</b> (the PC whose physical mouse/keyboard is used) it watches the local pointer.
+/// When the pointer is pushed off an edge that has a neighbouring PC in the layout, local input is
+/// swallowed and forwarded instead; the remote pointer position is tracked here, so this PC also decides
+/// when the pointer moves on to the next PC or comes back.
+/// </para>
+/// <para>
+/// As a <b>controlled</b> PC it replays input it receives with SendInput, and hands control back if
+/// someone touches its own mouse or keyboard.
+/// </para>
+/// <para>
+/// Every key/button press remembers which PC received it, so the matching release always goes to the
+/// same PC even if the pointer moved in between (no stuck keys).
+/// </para>
+/// </summary>
+public sealed class KvmEngine : IDisposable
+{
+    private const int CornerGuardPixels = 24;
+    private const long SwitchDebounceMs = 120;
+    private const int HomeInset = 48;
+
+    /// <summary>After entering a PC, the pointer must move this far in before it can leave through the same edge.</summary>
+    private const int EntryGuardPixels = 32;
+
+    /// <summary>Physical movement needed (within a short window) before a controlled PC takes control back.</summary>
+    private const int ReclaimMovePixels = 16;
+    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromMilliseconds(400);
+    private static readonly Guid Swallowed = new("ffffffff-ffff-ffff-ffff-ffffffffffff");
+
+    private const ushort VkControl = 0x11, VkMenu = 0x12, VkLControl = 0xA2, VkRControl = 0xA3, VkLMenu = 0xA4, VkRMenu = 0xA5;
+    private const ushort VkHome = 0x24, VkF1 = 0x70, VkF4 = 0x73, VkP = 0x50;
+
+    private readonly object _gate = new();
+    private readonly Guid _localId;
+    private readonly PeerManager _peers;
+    private readonly FileTransferService _files;
+    private readonly IUiBridge _ui;
+    private readonly Func<MachineLayout> _layout;
+    private readonly Func<AppSettings> _settings;
+    private readonly string _stagingRoot;
+    private readonly InputInjector _injector = new();
+    private readonly InputHook _hook;
+    private readonly Dictionary<ushort, Guid> _keyOwner = new();
+    private readonly Dictionary<MouseButton, Guid> _buttonOwner = new();
+
+    private IReadOnlyList<ScreenRect> _localMonitors = Array.Empty<ScreenRect>();
+    private ScreenPoint _parkPoint;
+    private ScreenPoint _lastLocal;
+    private Edge? _entryEdge;
+    private long _lastPhysicalMoveTicks;
+    private int _physicalMoveAccumulated;
+    private ScreenPoint _homePoint;
+    private Guid _active;
+    private ScreenPoint _remotePos;
+    private Guid _controlledBy;
+    private bool _suspended;
+    private string? _suspendReason;
+    private long _lastSwitchTicks;
+    private bool _ctrlDown;
+    private bool _altDown;
+    private Guid _dragOutId;
+    private IncomingDrag? _incoming;
+
+    public KvmEngine(
+        Guid localId,
+        PeerManager peers,
+        FileTransferService files,
+        IUiBridge ui,
+        Func<MachineLayout> layout,
+        Func<AppSettings> settings,
+        string stagingRoot)
+    {
+        _localId = localId;
+        _active = localId;
+        _peers = peers;
+        _files = files;
+        _ui = ui;
+        _layout = layout;
+        _settings = settings;
+        _stagingRoot = stagingRoot;
+        _hook = new InputHook(OnMouse, OnKey);
+    }
+
+    /// <summary>Active machine, controlled-by or paused state changed.</summary>
+    public event Action? StateChanged;
+
+    /// <summary>The pointer arrived on this PC (from a remote PC, or because this PC got control back).</summary>
+    public event Action? CursorArrived;
+
+    /// <summary>The pause hotkey was pressed.</summary>
+    public event Action? PauseToggleRequested;
+
+    /// <summary>The PC currently receiving this PC's keyboard and mouse (this PC's own id when local).</summary>
+    public Guid ActiveMachine
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _active;
+            }
+        }
+    }
+
+    /// <summary>The PC currently controlling this one, or <see cref="Guid.Empty"/>.</summary>
+    public Guid ControlledBy
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _controlledBy;
+            }
+        }
+    }
+
+    public bool IsSuspended
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _suspended;
+            }
+        }
+    }
+
+    /// <summary>The pointer is on this PC (either used locally or driven by another PC).</summary>
+    public bool IsCursorHere => ActiveMachine == _localId;
+
+    public IReadOnlyList<ScreenRect> LocalMonitors
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _localMonitors;
+            }
+        }
+    }
+
+    public void Start()
+    {
+        RefreshDisplays();
+        if (!IsSuspended)
+        {
+            _hook.Start();
+        }
+    }
+
+    public void Dispose()
+    {
+        _hook.Stop();
+        _injector.ReleaseAll();
+    }
+
+    public PeerInfoMessage BuildLocalInfo()
+    {
+        lock (_gate)
+        {
+            return new PeerInfoMessage(
+                _settings().MachineName,
+                typeof(KvmEngine).Assembly.GetName().Version?.ToString(3) ?? "0.1.0",
+                _localMonitors,
+                _suspended,
+                _suspendReason);
+        }
+    }
+
+    /// <summary>Re-reads the monitor layout (call on display changes).</summary>
+    public void RefreshDisplays()
+    {
+        var monitors = DisplayInfo.GetMonitors();
+        bool changed;
+        lock (_gate)
+        {
+            changed = !_localMonitors.SequenceEqual(monitors);
+            _localMonitors = monitors;
+            _parkPoint = monitors[0].Center;
+            if (_homePoint == default)
+            {
+                _homePoint = _parkPoint;
+            }
+        }
+
+        if (changed)
+        {
+            Log.Info($"Displays: {string.Join(", ", monitors)}");
+            _peers.BroadcastLocalInfo();
+        }
+    }
+
+    /// <summary>Pauses or resumes keyboard/mouse sharing on this PC (manual pause or auto-disable rule).</summary>
+    public void SetSuspended(bool suspended, string? reason)
+    {
+        var release = false;
+        var stopHook = false;
+        var startHook = false;
+        lock (_gate)
+        {
+            _suspendReason = suspended ? reason : null;
+            if (_suspended != suspended)
+            {
+                _suspended = suspended;
+                if (suspended)
+                {
+                    ReleaseRemoteOwnedLocked();
+                    ReturnHomeLocked(sendDeactivate: true);
+                    if (_controlledBy != Guid.Empty)
+                    {
+                        _peers.Send(_controlledBy, ControlReclaimedMessage.Instance);
+                        _controlledBy = Guid.Empty;
+                        release = true;
+                    }
+
+                    stopHook = true;
+                }
+                else
+                {
+                    startHook = true;
+                }
+            }
+        }
+
+        if (release)
+        {
+            _injector.ReleaseAll();
+        }
+
+        if (stopHook)
+        {
+            _hook.Stop();
+        }
+
+        if (startHook)
+        {
+            _hook.Start();
+        }
+
+        Log.Info(suspended ? $"Sharing paused: {reason}" : "Sharing resumed");
+        _peers.BroadcastLocalInfo();
+        RaiseStateChanged();
+    }
+
+    /// <summary>Brings the pointer back to this PC (hotkey, session lock, or UI).</summary>
+    public void ReturnHome()
+    {
+        lock (_gate)
+        {
+            ReturnHomeLocked(sendDeactivate: true);
+        }
+    }
+
+    /// <summary>Moves the pointer straight to another PC (hotkey or UI).</summary>
+    public void JumpTo(Guid machine)
+    {
+        lock (_gate)
+        {
+            JumpToLocked(machine);
+        }
+    }
+
+    public void OnPeerDisconnected(Peer peer)
+    {
+        var release = false;
+        lock (_gate)
+        {
+            if (_active == peer.Id)
+            {
+                ReturnHomeLocked(sendDeactivate: false);
+            }
+
+            if (_controlledBy == peer.Id)
+            {
+                _controlledBy = Guid.Empty;
+                release = true;
+                RaiseStateChanged();
+            }
+
+            foreach (var key in _keyOwner.Where(k => k.Value == peer.Id).Select(k => k.Key).ToList())
+            {
+                _keyOwner.Remove(key);
+            }
+
+            foreach (var button in _buttonOwner.Where(b => b.Value == peer.Id).Select(b => b.Key).ToList())
+            {
+                _buttonOwner.Remove(button);
+            }
+        }
+
+        if (release)
+        {
+            _injector.ReleaseAll();
+        }
+    }
+
+    /// <summary>A peer paused (e.g. started a game): if it is being controlled, come back.</summary>
+    public void OnPeerInfoChanged(Peer peer)
+    {
+        if (!peer.Suspended)
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            if (_active == peer.Id)
+            {
+                ReturnHomeLocked(sendDeactivate: true);
+            }
+        }
+    }
+
+    public void HandlePeerMessage(Peer from, IMessage message)
+    {
+        switch (message)
+        {
+            case ActivateMessage activate:
+                OnActivate(from, activate);
+                break;
+            case MouseMoveMessage move:
+                if (IsControlledBy(from.Id))
+                {
+                    _injector.MoveTo(move.X, move.Y);
+                }
+
+                break;
+            case MouseButtonMessage button:
+                OnRemoteButton(from, button);
+                break;
+            case MouseWheelMessage wheel:
+                if (IsControlledBy(from.Id))
+                {
+                    _injector.Wheel(wheel.Delta, wheel.Horizontal);
+                }
+
+                break;
+            case KeyMessage key:
+                if (!key.Up)
+                {
+                    if (IsControlledBy(from.Id))
+                    {
+                        _injector.Key(key.VirtualKey, key.ScanCode, key.Extended, up: false);
+                    }
+                }
+                else if (_injector.IsKeyDown(key.VirtualKey))
+                {
+                    // Releases are always honoured so a key can never get stuck down.
+                    _injector.Key(key.VirtualKey, key.ScanCode, key.Extended, up: true);
+                }
+
+                break;
+            case DeactivateMessage deactivate:
+                OnDeactivate(from, deactivate);
+                break;
+            case ControlReclaimedMessage:
+                OnReclaimedByPeer(from);
+                break;
+            case DragProbeResultMessage probe when probe.Files.Entries.Count > 0:
+                DeliverDragEnter(probe.DragId, from.Id, probe.Files);
+                break;
+            case DragEnterMessage enter when IsControlledBy(from.Id):
+                BeginIncomingDrag(enter.DragId, enter.SourceId, enter.Files, isLocalTarget: false);
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Called by the UI when it is ready to start the local drag of received files: presses the left button
+    /// (on the ghost window under the pointer). Returns false if the user already let go.
+    /// </summary>
+    public bool BeginIncomingOleDrag(IncomingDrag drag)
+    {
+        if (!drag.TryStartDragging())
+        {
+            if (drag.ButtonReleased)
+            {
+                _ = Task.Run(() => SaveIncomingDrag(drag));
+            }
+
+            return false;
+        }
+
+        if (drag.IsLocalTarget)
+        {
+            _injector.SendButtonRaw(MouseButton.Left, down: true);
+        }
+        else
+        {
+            _injector.Button(MouseButton.Left, down: true);
+        }
+
+        return true;
+    }
+
+    /// <summary>Called by the UI after the local drag of received files ended.</summary>
+    public void CompleteIncomingDrag(IncomingDrag drag)
+    {
+        lock (_gate)
+        {
+            if (ReferenceEquals(_incoming, drag))
+            {
+                _incoming = null;
+            }
+        }
+
+        _injector.ForgetButton(MouseButton.Left);
+        drag.SetFinished();
+    }
+
+    // ---------------------------------------------------------------- local input (hook thread)
+
+    private bool OnMouse(MouseHookEvent e)
+    {
+        if (e.ExtraInfo == InputInjector.Signature)
+        {
+            return false;
+        }
+
+        lock (_gate)
+        {
+            if (_controlledBy != Guid.Empty)
+            {
+                if (e.Injected || !IsDeliberateLocalMouse(e))
+                {
+                    return false;
+                }
+
+                ReclaimLocked();
+            }
+
+            return _active == _localId ? LocalMouseLocked(e) : RemoteMouseLocked(e);
+        }
+    }
+
+    /// <summary>
+    /// While another PC drives this one, a click or a real movement of this PC's own mouse takes control back.
+    /// A pixel or two of sensor jitter does not.
+    /// </summary>
+    private bool IsDeliberateLocalMouse(MouseHookEvent e)
+    {
+        if (e.Message != Win32.WM_MOUSEMOVE)
+        {
+            return true;
+        }
+
+        var current = DisplayInfo.GetCursorPosition();
+        var now = Environment.TickCount64;
+        if (now - _lastPhysicalMoveTicks > 300)
+        {
+            _physicalMoveAccumulated = 0;
+        }
+
+        _lastPhysicalMoveTicks = now;
+        _physicalMoveAccumulated += Math.Abs(e.X - current.X) + Math.Abs(e.Y - current.Y);
+        return _physicalMoveAccumulated >= ReclaimMovePixels;
+    }
+
+    private bool OnKey(KeyHookEvent e)
+    {
+        if (e.ExtraInfo == InputInjector.Signature)
+        {
+            return false;
+        }
+
+        lock (_gate)
+        {
+            if (_controlledBy != Guid.Empty)
+            {
+                if (e.Injected)
+                {
+                    return false;
+                }
+
+                ReclaimLocked();
+            }
+
+            TrackModifiers(e);
+
+            if (!e.Up && _ctrlDown && _altDown && !_suspended && _settings().HotkeysEnabled && TryHotkeyLocked(e.VirtualKey))
+            {
+                _keyOwner[e.VirtualKey] = Swallowed;
+                return true;
+            }
+
+            Guid owner;
+            if (!e.Up)
+            {
+                if (!_keyOwner.TryGetValue(e.VirtualKey, out owner))
+                {
+                    owner = _active;
+                    _keyOwner[e.VirtualKey] = owner;
+                }
+            }
+            else if (!_keyOwner.Remove(e.VirtualKey, out owner))
+            {
+                owner = _active;
+            }
+
+            if (owner == _localId)
+            {
+                return false;
+            }
+
+            if (owner != Swallowed)
+            {
+                _peers.Send(owner, new KeyMessage(e.VirtualKey, e.ScanCode, e.Extended, e.Up));
+            }
+
+            return true;
+        }
+    }
+
+    private bool LocalMouseLocked(MouseHookEvent e)
+    {
+        switch (e.Message)
+        {
+            case Win32.WM_MOUSEMOVE:
+            {
+                // The hook reports where the pointer *would* go, which can be past the screen edge (Windows
+                // clamps it afterwards). Compare with where it is now to get this event's real movement.
+                var current = DisplayInfo.GetCursorPosition();
+                int dx = e.X - current.X, dy = e.Y - current.Y;
+                if (CursorGeometry.IsImplausibleDelta(_localMonitors, current, dx, dy))
+                {
+                    return true; // computed before a pointer warp; applying it would make the pointer jump
+                }
+
+                var move = CursorGeometry.Move(_localMonitors, current, dx, dy);
+                _lastLocal = move.Position;
+                UpdateEntryGuard(ScreenRect.Union(_localMonitors), move.Position);
+                if (_suspended || move.Exit is not Edge edge || Debounced() || IsEntryGuarded(edge))
+                {
+                    return false;
+                }
+
+                if (_settings().BlockCornerSwitching && CursorGeometry.IsNearCorner(_localMonitors, move.Position, edge, CornerGuardPixels))
+                {
+                    return false;
+                }
+
+                if (_layout().Neighbor(_localId, edge, IsRoutableLocked) is not Guid target || target == _localId)
+                {
+                    return false;
+                }
+
+                var targetMonitors = MonitorsOf(target);
+                if (targetMonitors.Count == 0)
+                {
+                    return false;
+                }
+
+                var entry = CursorGeometry.MapEntry(edge, ScreenRect.Union(_localMonitors), move.Position, targetMonitors);
+                _homePoint = move.Position;
+                SwitchLocked(target, entry, edge);
+                return true;
+            }
+
+            case Win32.WM_MOUSEWHEEL:
+            case Win32.WM_MOUSEHWHEEL:
+                return false;
+        }
+
+        if (ToButton(e) is not (MouseButton button, bool down))
+        {
+            return false;
+        }
+
+        if (down)
+        {
+            _buttonOwner[button] = _localId;
+            return false;
+        }
+
+        if (button == MouseButton.Left)
+        {
+            _dragOutId = Guid.Empty;
+            if (_incoming is { IsLocalTarget: true, ButtonReleased: false } drag)
+            {
+                _buttonOwner.Remove(button);
+                var state = drag.MarkReleased();
+                if (state == IncomingDragState.Ready)
+                {
+                    _ = Task.Run(() => SaveIncomingDrag(drag));
+                }
+
+                // During our own drag the release performs the drop; otherwise there is nothing to release.
+                return state != IncomingDragState.Dragging;
+            }
+        }
+
+        if (_buttonOwner.Remove(button, out var owner) && owner != _localId)
+        {
+            if (owner != Swallowed)
+            {
+                _peers.Send(owner, new MouseButtonMessage(button, false));
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    private bool RemoteMouseLocked(MouseHookEvent e)
+    {
+        switch (e.Message)
+        {
+            case Win32.WM_MOUSEMOVE:
+            {
+                // The local pointer is held still (every move is blocked), so the event's offset from the
+                // current position is exactly how far the user moved the mouse.
+                var current = DisplayInfo.GetCursorPosition();
+                int dx = e.X - current.X, dy = e.Y - current.Y;
+                if ((dx == 0 && dy == 0) || CursorGeometry.IsImplausibleDelta(_localMonitors, current, dx, dy))
+                {
+                    return true;
+                }
+
+                var peer = _peers.Get(_active);
+                if (peer is not { IsConnected: true } || peer.Monitors.Count == 0)
+                {
+                    ReturnHomeLocked(sendDeactivate: false);
+                    return true;
+                }
+
+                var result = CursorGeometry.Move(peer.Monitors, _remotePos, dx, dy);
+                var remoteBounds = ScreenRect.Union(peer.Monitors);
+                UpdateEntryGuard(remoteBounds, result.Position);
+                if (result.Exit is Edge edge && !Debounced() && !IsEntryGuarded(edge)
+                    && _layout().Neighbor(_active, edge, IsRoutableLocked) is Guid target && target != _active)
+                {
+                    var targetMonitors = MonitorsOf(target);
+                    if (targetMonitors.Count > 0)
+                    {
+                        var entry = CursorGeometry.MapEntry(edge, remoteBounds, result.Position, targetMonitors);
+                        SwitchLocked(target, entry, edge);
+                        return true;
+                    }
+                }
+
+                if (result.Position != _remotePos)
+                {
+                    _remotePos = result.Position;
+                    _peers.Send(_active, new MouseMoveMessage(result.Position.X, result.Position.Y));
+                }
+
+                return true;
+            }
+
+            case Win32.WM_MOUSEWHEEL:
+            case Win32.WM_MOUSEHWHEEL:
+                _peers.Send(_active, new MouseWheelMessage((short)(e.MouseData >> 16), e.Message == Win32.WM_MOUSEHWHEEL));
+                return true;
+        }
+
+        if (ToButton(e) is not (MouseButton button, bool down))
+        {
+            return true;
+        }
+
+        if (down)
+        {
+            _buttonOwner[button] = _active;
+            _peers.Send(_active, new MouseButtonMessage(button, true));
+            return true;
+        }
+
+        if (button == MouseButton.Left)
+        {
+            _dragOutId = Guid.Empty;
+        }
+
+        var owner = _buttonOwner.Remove(button, out var o) ? o : _active;
+        if (owner == _localId)
+        {
+            return false;
+        }
+
+        if (owner != Swallowed)
+        {
+            _peers.Send(owner, new MouseButtonMessage(button, false));
+        }
+
+        return true;
+    }
+
+    // ---------------------------------------------------------------- switching
+
+    /// <summary>
+    /// Moves keyboard/mouse focus from the current machine to <paramref name="target"/>. <paramref name="via"/> is the
+    /// edge the pointer left through (null for a jump by hotkey). Caller holds the lock.
+    /// </summary>
+    private void SwitchLocked(Guid target, ScreenPoint entry, Edge? via)
+    {
+        var previous = _active;
+        _lastSwitchTicks = Environment.TickCount64;
+        _entryEdge = via is Edge exit ? CursorGeometry.Opposite(exit) : null;
+
+        // Holding the left button while crossing may mean files are being dragged: ask the source to check.
+        var leftHeld = _buttonOwner.TryGetValue(MouseButton.Left, out var leftOwner) && leftOwner == previous;
+        var probe = leftHeld && _settings().DragDropEnabled;
+        var dragId = probe ? Guid.NewGuid() : Guid.Empty;
+        if (probe)
+        {
+            _dragOutId = dragId;
+            _buttonOwner[MouseButton.Left] = target;
+        }
+
+        if (previous == _localId)
+        {
+            // Buttons held on this PC are released here (at the edge) rather than wherever the pointer gets parked.
+            var held = _buttonOwner.Where(b => b.Value == _localId).Select(b => b.Key).ToList();
+            foreach (var button in held)
+            {
+                _buttonOwner[button] = Swallowed;
+            }
+
+            if (probe)
+            {
+                held.Add(MouseButton.Left);
+            }
+
+            if (held.Count == 0)
+            {
+                // Usual case: park right away, so the very next mouse event is measured from the parked spot.
+                ParkLocked();
+            }
+            else
+            {
+                // The pointer must stay at the edge while files are looked for and buttons are released there.
+                _ = Task.Run(() => LeaveLocalAsync(probe, dragId, held));
+            }
+        }
+        else
+        {
+            _peers.Send(previous, new DeactivateMessage(probe, dragId));
+        }
+
+        _active = target;
+        if (target == _localId)
+        {
+            _ui.HideCursorHider();
+            Win32.SetCursorPos(entry.X, entry.Y);
+            _lastLocal = entry;
+            RaiseCursorArrived();
+        }
+        else
+        {
+            _remotePos = entry;
+            _peers.Send(target, new ActivateMessage(entry.X, entry.Y));
+        }
+
+        Log.Info($"Pointer -> {NameOf(target)}");
+        RaiseStateChanged();
+    }
+
+    private async Task LeaveLocalAsync(bool probe, Guid dragId, List<MouseButton> held)
+    {
+        IReadOnlyList<string> files = Array.Empty<string>();
+        if (probe)
+        {
+            try
+            {
+                files = await _ui.CaptureDraggedFilesAsync(DisplayInfo.GetCursorPosition(), ProbeTimeout).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Drag probe failed", ex);
+            }
+        }
+
+        foreach (var button in held)
+        {
+            _injector.SendButtonRaw(button, down: false);
+        }
+
+        lock (_gate)
+        {
+            if (_active != _localId)
+            {
+                ParkLocked();
+            }
+        }
+
+        if (files.Count > 0)
+        {
+            OfferDraggedFiles(dragId, files);
+        }
+    }
+
+    private void ParkLocked()
+    {
+        Win32.SetCursorPos(_parkPoint.X, _parkPoint.Y);
+        _ui.ShowCursorHider(_parkPoint);
+    }
+
+    /// <summary>Once the pointer has moved well away from the edge it entered through, that edge works again.</summary>
+    private void UpdateEntryGuard(ScreenRect bounds, ScreenPoint position)
+    {
+        if (_entryEdge is Edge edge && CursorGeometry.DistanceFromEdge(bounds, position, edge) >= EntryGuardPixels)
+        {
+            _entryEdge = null;
+        }
+    }
+
+    /// <summary>
+    /// Stops a hand wobble right after crossing from bouncing the pointer straight back through the same edge.
+    /// </summary>
+    private bool IsEntryGuarded(Edge exit) => _entryEdge == exit;
+
+    private void ReturnHomeLocked(bool sendDeactivate)
+    {
+        if (_active == _localId)
+        {
+            return;
+        }
+
+        if (sendDeactivate)
+        {
+            _peers.Send(_active, new DeactivateMessage(false, Guid.Empty));
+        }
+
+        _active = _localId;
+        _entryEdge = null;
+        _ui.HideCursorHider();
+        var home = InsetFromEdges(_homePoint);
+        Win32.SetCursorPos(home.X, home.Y);
+        _lastLocal = home;
+        _lastSwitchTicks = Environment.TickCount64;
+        Log.Info("Pointer -> this PC");
+        RaiseStateChanged();
+        RaiseCursorArrived();
+    }
+
+    private void JumpToLocked(Guid machine)
+    {
+        if (machine == _active)
+        {
+            return;
+        }
+
+        if (machine == _localId)
+        {
+            ReturnHomeLocked(sendDeactivate: true);
+            return;
+        }
+
+        if (!IsRoutableLocked(machine))
+        {
+            return;
+        }
+
+        var monitors = MonitorsOf(machine);
+        if (_active == _localId)
+        {
+            _homePoint = _lastLocal;
+        }
+
+        SwitchLocked(machine, monitors[0].Center, via: null);
+    }
+
+    private void ReclaimLocked()
+    {
+        var controller = _controlledBy;
+        _controlledBy = Guid.Empty;
+        _peers.Send(controller, ControlReclaimedMessage.Instance);
+        _ = Task.Run(_injector.ReleaseAll);
+        Log.Info("Local input detected: took control back");
+        RaiseStateChanged();
+    }
+
+    private bool TryHotkeyLocked(ushort vk)
+    {
+        if (vk == VkHome)
+        {
+            ReturnHomeLocked(sendDeactivate: true);
+            return true;
+        }
+
+        if (vk is >= VkF1 and <= VkF4)
+        {
+            var machines = _layout().Machines.ToList();
+            var index = vk - VkF1;
+            if (index < machines.Count)
+            {
+                JumpToLocked(machines[index]);
+            }
+
+            return true;
+        }
+
+        if (vk == VkP)
+        {
+            ThreadPool.QueueUserWorkItem(_ => PauseToggleRequested?.Invoke());
+            return true;
+        }
+
+        return false;
+    }
+
+    private void TrackModifiers(KeyHookEvent e)
+    {
+        switch (e.VirtualKey)
+        {
+            case VkControl or VkLControl or VkRControl:
+                _ctrlDown = !e.Up;
+                break;
+            case VkMenu or VkLMenu or VkRMenu:
+                _altDown = !e.Up;
+                break;
+        }
+    }
+
+    /// <summary>Sends releases for keys/buttons that are held on remote PCs (used when pausing).</summary>
+    private void ReleaseRemoteOwnedLocked()
+    {
+        foreach (var (vk, owner) in _keyOwner)
+        {
+            if (owner != _localId && owner != Swallowed)
+            {
+                _peers.Send(owner, new KeyMessage(vk, 0, false, true));
+            }
+        }
+
+        foreach (var (button, owner) in _buttonOwner)
+        {
+            if (owner != _localId && owner != Swallowed)
+            {
+                _peers.Send(owner, new MouseButtonMessage(button, false));
+            }
+        }
+
+        _keyOwner.Clear();
+        _buttonOwner.Clear();
+    }
+
+    // ---------------------------------------------------------------- controlled side (network threads)
+
+    private bool IsControlledBy(Guid id)
+    {
+        lock (_gate)
+        {
+            return _controlledBy == id && !_suspended;
+        }
+    }
+
+    private void OnActivate(Peer from, ActivateMessage activate)
+    {
+        bool rejected;
+        lock (_gate)
+        {
+            rejected = _suspended;
+            if (!rejected)
+            {
+                // If this PC was controlling another PC, stop: someone else is driving this one now.
+                ReturnHomeLocked(sendDeactivate: true);
+                if (_controlledBy != Guid.Empty && _controlledBy != from.Id)
+                {
+                    _peers.Send(_controlledBy, ControlReclaimedMessage.Instance);
+                }
+
+                _controlledBy = from.Id;
+            }
+        }
+
+        if (rejected)
+        {
+            _peers.Send(from.Id, ControlReclaimedMessage.Instance);
+            return;
+        }
+
+        _injector.MoveTo(activate.X, activate.Y);
+        RaiseStateChanged();
+        RaiseCursorArrived();
+    }
+
+    private void OnDeactivate(Peer from, DeactivateMessage deactivate)
+    {
+        lock (_gate)
+        {
+            if (_controlledBy == from.Id)
+            {
+                _controlledBy = Guid.Empty;
+            }
+        }
+
+        RaiseStateChanged();
+        if (deactivate.ProbeDrag)
+        {
+            _ = Task.Run(() => ProbeForControllerAsync(from.Id, deactivate.DragId));
+        }
+    }
+
+    private async Task ProbeForControllerAsync(Guid controller, Guid dragId)
+    {
+        IReadOnlyList<string> files = Array.Empty<string>();
+        try
+        {
+            files = await _ui.CaptureDraggedFilesAsync(DisplayInfo.GetCursorPosition(), ProbeTimeout).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Drag probe failed", ex);
+        }
+
+        if (_injector.IsButtonDown(MouseButton.Left))
+        {
+            _injector.Button(MouseButton.Left, down: false);
+        }
+
+        var manifest = FileManifest.Empty;
+        if (files.Count > 0)
+        {
+            manifest = _files.RegisterOffer(dragId, files);
+            Log.Info($"Files dragged off this PC: {manifest.Describe()}");
+        }
+
+        _peers.Send(controller, new DragProbeResultMessage(dragId, manifest));
+    }
+
+    private void OnRemoteButton(Peer from, MouseButtonMessage message)
+    {
+        if (message.Down)
+        {
+            if (IsControlledBy(from.Id))
+            {
+                _injector.Button(message.Button, down: true);
+            }
+
+            return;
+        }
+
+        IncomingDrag? drag;
+        lock (_gate)
+        {
+            drag = _incoming;
+        }
+
+        if (message.Button == MouseButton.Left && drag is { IsLocalTarget: false, ButtonReleased: false })
+        {
+            var state = drag.MarkReleased();
+            if (state == IncomingDragState.Dragging && _injector.IsButtonDown(MouseButton.Left))
+            {
+                _injector.Button(MouseButton.Left, down: false); // performs the drop
+            }
+            else if (state == IncomingDragState.Ready)
+            {
+                _ = Task.Run(() => SaveIncomingDrag(drag));
+            }
+
+            return;
+        }
+
+        if (_injector.IsButtonDown(message.Button))
+        {
+            _injector.Button(message.Button, down: false);
+        }
+    }
+
+    private void OnReclaimedByPeer(Peer from)
+    {
+        lock (_gate)
+        {
+            if (_active == from.Id)
+            {
+                Log.Info($"{from.Name} took its own control back");
+                ReturnHomeLocked(sendDeactivate: false);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- drag and drop between PCs
+
+    private void OfferDraggedFiles(Guid dragId, IReadOnlyList<string> files)
+    {
+        var manifest = _files.RegisterOffer(dragId, files);
+        if (manifest.Entries.Count == 0)
+        {
+            return;
+        }
+
+        var limit = (long)_settings().MaxDragDropMb * 1024 * 1024;
+        if (manifest.TotalBytes > limit)
+        {
+            _ui.Notify("Too large to drag", $"{manifest.Describe()} is larger than the {_settings().MaxDragDropMb} MB drag-and-drop limit.");
+            return;
+        }
+
+        Log.Info($"Files dragged off this PC: {manifest.Describe()}");
+        DeliverDragEnter(dragId, _localId, manifest);
+    }
+
+    /// <summary>Files from <paramref name="sourceId"/> are being dragged: hand them to whichever PC has the pointer now.</summary>
+    private void DeliverDragEnter(Guid dragId, Guid sourceId, FileManifest manifest)
+    {
+        Guid target;
+        lock (_gate)
+        {
+            if (_dragOutId != dragId)
+            {
+                return; // the button was released already
+            }
+
+            target = _active;
+            if (target == sourceId
+                || !_buttonOwner.TryGetValue(MouseButton.Left, out var owner)
+                || owner != target)
+            {
+                return;
+            }
+        }
+
+        if (target == _localId)
+        {
+            BeginIncomingDrag(dragId, sourceId, manifest, isLocalTarget: true);
+        }
+        else
+        {
+            _peers.Send(target, new DragEnterMessage(dragId, sourceId, manifest));
+        }
+    }
+
+    private void BeginIncomingDrag(Guid dragId, Guid sourceId, FileManifest manifest, bool isLocalTarget)
+    {
+        if (!_settings().DragDropEnabled)
+        {
+            return;
+        }
+
+        var staging = Path.Combine(_stagingRoot, "drag", dragId.ToString("N"));
+        var drag = new IncomingDrag(dragId, sourceId, NameOf(sourceId), manifest, isLocalTarget, staging);
+        lock (_gate)
+        {
+            _incoming = drag;
+        }
+
+        Log.Info($"Receiving dragged files from {drag.SourceName}: {manifest.Describe()}");
+        _ui.ShowIncomingDrag(drag);
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var result = await _files.DownloadAsync(
+                    sourceId, dragId, manifest.TotalBytes, staging, new InlineProgress(drag.SetProgress), CancellationToken.None).ConfigureAwait(false);
+                drag.SetReady(result.TopLevelPaths);
+                if (drag.ButtonReleased)
+                {
+                    SaveIncomingDrag(drag);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Receiving dragged files failed", ex);
+                drag.SetFailed(ex.Message);
+                _ui.Notify("Drag and drop failed", ex.Message);
+                ClearIncoming(drag);
+            }
+        });
+    }
+
+    /// <summary>The user let go before the files arrived: keep them in the received-files folder instead.</summary>
+    private void SaveIncomingDrag(IncomingDrag drag)
+    {
+        if (drag.IsDone || drag.State == IncomingDragState.Transferring || !drag.TryClaimSave())
+        {
+            return;
+        }
+
+        try
+        {
+            var folder = _settings().EffectiveReceivedFolder;
+            Directory.CreateDirectory(folder);
+            var saved = new List<string>();
+            foreach (var path in drag.Paths)
+            {
+                var destination = UniquePath(Path.Combine(folder, Path.GetFileName(path)));
+                if (Directory.Exists(path))
+                {
+                    Directory.Move(path, destination);
+                }
+                else
+                {
+                    File.Move(path, destination);
+                }
+
+                saved.Add(destination);
+            }
+
+            drag.SetSaved(saved);
+            _ui.Notify("Files received", $"{drag.Files.Describe()} from {drag.SourceName} was saved to {folder}.", folder);
+        }
+        catch (Exception ex)
+        {
+            drag.SetFailed(ex.Message);
+            Log.Error("Saving dropped files failed", ex);
+        }
+
+        ClearIncoming(drag);
+    }
+
+    private void ClearIncoming(IncomingDrag drag)
+    {
+        lock (_gate)
+        {
+            if (ReferenceEquals(_incoming, drag))
+            {
+                _incoming = null;
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private bool Debounced() => Environment.TickCount64 - _lastSwitchTicks < SwitchDebounceMs;
+
+    private bool IsRoutableLocked(Guid id) => id == _localId ? !_suspended : _peers.Get(id)?.IsRoutable == true;
+
+    private IReadOnlyList<ScreenRect> MonitorsOf(Guid id) =>
+        id == _localId ? _localMonitors : _peers.Get(id)?.Monitors ?? Array.Empty<ScreenRect>();
+
+    private string NameOf(Guid id) => id == _localId ? "this PC" : _peers.Get(id)?.Name ?? "another PC";
+
+    private ScreenPoint InsetFromEdges(ScreenPoint point)
+    {
+        if (_localMonitors.Count == 0)
+        {
+            return point;
+        }
+
+        var index = CursorGeometry.FindMonitor(_localMonitors, point.X, point.Y);
+        var m = _localMonitors[index >= 0 ? index : CursorGeometry.NearestMonitor(_localMonitors, point.X, point.Y)];
+        var insetX = Math.Min(HomeInset, m.Width / 4);
+        var insetY = Math.Min(HomeInset, m.Height / 4);
+        return new ScreenPoint(
+            Math.Clamp(point.X, m.Left + insetX, m.Right - 1 - insetX),
+            Math.Clamp(point.Y, m.Top + insetY, m.Bottom - 1 - insetY));
+    }
+
+    private static (MouseButton Button, bool Down)? ToButton(MouseHookEvent e) => e.Message switch
+    {
+        Win32.WM_LBUTTONDOWN => (MouseButton.Left, true),
+        Win32.WM_LBUTTONUP => (MouseButton.Left, false),
+        Win32.WM_RBUTTONDOWN => (MouseButton.Right, true),
+        Win32.WM_RBUTTONUP => (MouseButton.Right, false),
+        Win32.WM_MBUTTONDOWN => (MouseButton.Middle, true),
+        Win32.WM_MBUTTONUP => (MouseButton.Middle, false),
+        Win32.WM_XBUTTONDOWN => ((e.MouseData >> 16) == 1 ? MouseButton.X1 : MouseButton.X2, true),
+        Win32.WM_XBUTTONUP => ((e.MouseData >> 16) == 1 ? MouseButton.X1 : MouseButton.X2, false),
+        _ => null,
+    };
+
+    private static string UniquePath(string path)
+    {
+        if (!File.Exists(path) && !Directory.Exists(path))
+        {
+            return path;
+        }
+
+        var directory = Path.GetDirectoryName(path)!;
+        var name = Path.GetFileNameWithoutExtension(path);
+        var extension = Path.GetExtension(path);
+        for (var i = 2; ; i++)
+        {
+            var candidate = Path.Combine(directory, $"{name} ({i}){extension}");
+            if (!File.Exists(candidate) && !Directory.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+    }
+
+    private void RaiseStateChanged() => ThreadPool.QueueUserWorkItem(_ => StateChanged?.Invoke());
+
+    private void RaiseCursorArrived() => ThreadPool.QueueUserWorkItem(_ => CursorArrived?.Invoke());
+
+    private sealed class InlineProgress(Action<double> report) : IProgress<double>
+    {
+        public void Report(double value) => report(value);
+    }
+}
