@@ -61,6 +61,7 @@ public sealed class KvmEngine : IDisposable
     private ScreenPoint _parkPoint;
     private ScreenPoint _lastLocal;
     private Edge? _entryEdge;
+    private bool _pointerHidden;
     private long _lastPhysicalMoveTicks;
     private int _physicalMoveAccumulated;
     private ScreenPoint _homePoint;
@@ -218,6 +219,8 @@ public sealed class KvmEngine : IDisposable
                 _suspended = suspended;
                 if (suspended)
                 {
+                    // The input hooks stop while paused, so nothing would bring a hidden pointer back.
+                    ShowLeftBehindPointerLocked();
                     ReleaseRemoteOwnedLocked();
                     ReturnHomeLocked(sendDeactivate: true);
                     if (_controlledBy != Guid.Empty)
@@ -441,6 +444,12 @@ public sealed class KvmEngine : IDisposable
                 }
 
                 ReclaimLocked();
+            }
+
+            // Someone is using this PC's own mouse again: show the pointer that was hidden when it moved on.
+            if (_pointerHidden && IsDeliberateLocalMouse(e))
+            {
+                ShowLeftBehindPointerLocked();
             }
 
             return _active == _localId ? LocalMouseLocked(e) : RemoteMouseLocked(e);
@@ -805,6 +814,7 @@ public sealed class KvmEngine : IDisposable
 
     private void ParkLocked()
     {
+        _pointerHidden = false; // the parked (controller) pointer uses the same hiding window from here on
         Win32.SetCursorPos(_parkPoint.X, _parkPoint.Y);
         _ui.ShowCursorHider(_parkPoint);
     }
@@ -837,6 +847,7 @@ public sealed class KvmEngine : IDisposable
 
         _active = _localId;
         _entryEdge = null;
+        _pointerHidden = false;
         _ui.HideCursorHider();
         var home = InsetFromEdges(_homePoint);
         Win32.SetCursorPos(home.X, home.Y);
@@ -975,6 +986,7 @@ public sealed class KvmEngine : IDisposable
                 }
 
                 _controlledBy = from.Id;
+                ShowLeftBehindPointerLocked(); // the pointer is back: show it again
             }
         }
 
@@ -991,9 +1003,11 @@ public sealed class KvmEngine : IDisposable
 
     private void OnDeactivate(Peer from, DeactivateMessage deactivate)
     {
+        bool wasControlled;
         lock (_gate)
         {
-            if (_controlledBy == from.Id)
+            wasControlled = _controlledBy == from.Id;
+            if (wasControlled)
             {
                 _controlledBy = Guid.Empty;
             }
@@ -1002,8 +1016,42 @@ public sealed class KvmEngine : IDisposable
         RaiseStateChanged();
         if (deactivate.ProbeDrag)
         {
+            // Look for dragged files first (the pointer must stay put for that); it is hidden afterwards.
             _ = Task.Run(() => ProbeForControllerAsync(from.Id, deactivate.DragId));
         }
+        else if (wasControlled)
+        {
+            HideLeftBehindPointer();
+        }
+    }
+
+    /// <summary>
+    /// The pointer moved on to another PC: hide this PC's own pointer so it isn't left sitting at the edge.
+    /// It comes back when the pointer returns, or as soon as someone uses this PC's own mouse.
+    /// </summary>
+    private void HideLeftBehindPointer()
+    {
+        lock (_gate)
+        {
+            if (_controlledBy != Guid.Empty || _active != _localId || _suspended || _pointerHidden)
+            {
+                return;
+            }
+
+            _pointerHidden = true;
+            _ui.ShowCursorHider(DisplayInfo.GetCursorPosition());
+        }
+    }
+
+    private void ShowLeftBehindPointerLocked()
+    {
+        if (!_pointerHidden)
+        {
+            return;
+        }
+
+        _pointerHidden = false;
+        _ui.HideCursorHider();
     }
 
     private async Task ProbeForControllerAsync(Guid controller, Guid dragId)
@@ -1031,6 +1079,7 @@ public sealed class KvmEngine : IDisposable
         }
 
         _peers.Send(controller, new DragProbeResultMessage(dragId, manifest));
+        HideLeftBehindPointer();
     }
 
     private void OnRemoteButton(Peer from, MouseButtonMessage message)

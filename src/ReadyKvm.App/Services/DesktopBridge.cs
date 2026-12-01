@@ -11,7 +11,7 @@ namespace ReadyKvm.App.Services;
 /// <summary>Implements the engine's UI needs with small WPF overlay windows. All calls marshal to the UI thread.</summary>
 internal sealed class DesktopBridge : IUiBridge
 {
-    private const int HiderSize = 64;
+    private const int HiderSize = 160;
     private const int CatcherSize = 160;
 
     private readonly Dispatcher _dispatcher;
@@ -28,13 +28,23 @@ internal sealed class DesktopBridge : IUiBridge
 
     public Action<string, string, string?>? NotificationHandler { get; set; }
 
+    /// <summary>Debug switch for the before/after check of the pointer-hiding fix.</summary>
+    internal bool NudgeAfterShowingHider { get; set; } = true;
+
     public void ShowCursorHider(ScreenPoint at) => _dispatcher.BeginInvoke(() =>
     {
         _hider ??= new OverlayWindow { Title = "Ready KVM pointer", Cursor = Cursors.None };
         _hider.PlacePhysical(at.X - (HiderSize / 2), at.Y - (HiderSize / 2), HiderSize, HiderSize);
-
-        // Re-setting the position makes Windows re-query the cursor shape over the new window.
         NativeMethods.SetCursorPos(at.X, at.Y);
+
+        // Windows only asks a window which pointer to show when the mouse moves over it, and the pointer was
+        // already parked here before this window appeared. A one-pixel nudge (marked as ours, so it is never
+        // forwarded) makes Windows ask, and the window answers "no pointer".
+        if (NudgeAfterShowingHider)
+        {
+            _nudger.MoveRelative(1, 0);
+            _nudger.MoveRelative(-1, 0);
+        }
     });
 
     public void HideCursorHider() => _dispatcher.BeginInvoke(() => _hider?.Hide());

@@ -217,6 +217,18 @@ public partial class App : Application
             new ApprovalWindow(new ReadyKvm.Core.Net.PendingApproval(Guid.NewGuid()), _host.Peers)
                 .ShowPreview("LIVING-ROOM-PC", "192.168.1.50", "482 913");
         }
+
+        if (e.Args.Contains("--test-cursor-hider"))
+        {
+            // Check that the pointer really disappears over the hiding window (3 seconds, then exit).
+            bridge.NudgeAfterShowingHider = !e.Args.Contains("--no-nudge");
+            bridge.ShowCursorHider(ReadyKvm.Core.Input.DisplayInfo.GetCursorPosition());
+            _ = Task.Delay(3000).ContinueWith(_ => Dispatcher.BeginInvoke(() =>
+            {
+                bridge.HideCursorHider();
+                ExitApp();
+            }));
+        }
 #endif
     }
 

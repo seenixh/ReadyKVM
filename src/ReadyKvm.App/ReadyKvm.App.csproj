@@ -11,7 +11,7 @@
     <RootNamespace>ReadyKvm.App</RootNamespace>
     <ApplicationIcon>Assets\readykvm.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.3.0</Version>
+    <Version>0.3.1</Version>
     <Product>Ready KVM</Product>
     <Description>Share one keyboard and mouse across your PCs.</Description>
     <!-- The WPF Fluent theme (ThemeMode) is still flagged experimental. -->
