@@ -78,9 +78,14 @@ public static class LockScreenAgent
 
     private static PipeSecurity BuildSecurity(int session)
     {
+        var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
         var security = new PipeSecurity();
+
+        // Objects created by SYSTEM are owned by the Administrators group unless an owner is given,
+        // so set SYSTEM explicitly: Ready KVM checks the owner before sending anything.
+        security.SetOwner(system);
         security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-        security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), PipeAccessRights.FullControl, AccessControlType.Allow));
+        security.AddAccessRule(new PipeAccessRule(system, PipeAccessRights.FullControl, AccessControlType.Allow));
         var user = SessionInfo.UserSid(session) ?? new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null);
         security.AddAccessRule(new PipeAccessRule(user, PipeAccessRights.ReadWrite, AccessControlType.Allow));
         return security;

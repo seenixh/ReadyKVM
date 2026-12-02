@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.IO.Pipes;
+using System.Security.AccessControl;
 using System.Security.Principal;
 using ReadyKvm.Core.LockScreen;
 using ReadyKvm.Core.Protocol;
@@ -109,14 +111,16 @@ public class LockScreenTests
     [Fact]
     public async Task Input_is_never_sent_to_a_pipe_not_owned_by_system()
     {
-        // A pipe created by this (normal) user stands in for another program posing as the helper.
+        // A pipe owned by this user stands in for another program posing as the helper. The owner is set
+        // explicitly so the test means the same thing when it runs elevated (Administrators would own it then).
         var pipe = UniquePipe();
         var recorder = new Recorder();
         using var cts = new CancellationTokenSource();
-        var server = new LockScreenPipeServer(pipe, () => null, _ => true, recorder, () => true);
+        var me = WindowsIdentity.GetCurrent().User!;
+        var server = new LockScreenPipeServer(pipe, () => UserOwnedPipe(me), _ => true, recorder, () => true);
         var serverTask = Task.Run(() => server.Run(cts.Token));
 
-        using var client = new LockScreenInputClient(pipe); // real check: owner must be SYSTEM
+        using var client = new LockScreenInputClient(pipe); // real check: owner must be SYSTEM or Administrators
         client.Enabled = true;
         Assert.False(client.TrySend(LockScreenProtocol.Key(0x31, 0x02, false, false)));
         await Task.Delay(300);
@@ -143,6 +147,23 @@ public class LockScreenTests
     }
 
     [Fact]
+    public void Pipes_created_by_the_service_are_trusted()
+    {
+        // SYSTEM-created objects default to being owned by Administrators, so both must be accepted.
+        Assert.True(LockScreenInputClient.IsTrustedOwner(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null)));
+        Assert.True(LockScreenInputClient.IsTrustedOwner(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null)));
+    }
+
+    [Fact]
+    public void Pipes_a_user_program_could_create_are_not_trusted()
+    {
+        Assert.False(LockScreenInputClient.IsTrustedOwner(WindowsIdentity.GetCurrent().User!));
+        Assert.False(LockScreenInputClient.IsTrustedOwner(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null)));
+        Assert.False(LockScreenInputClient.IsTrustedOwner(new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null)));
+        Assert.False(LockScreenInputClient.IsTrustedOwner(new SecurityIdentifier(WellKnownSidType.LocalServiceSid, null)));
+    }
+
+    [Fact]
     public void Windows_reports_this_session_as_unlocked()
     {
         // Validates the native structure layout used to read the lock state.
@@ -151,6 +172,14 @@ public class LockScreenTests
     }
 
     private static string UniquePipe() => "ReadyKVM-Test-" + Guid.NewGuid().ToString("N");
+
+    private static PipeSecurity UserOwnedPipe(SecurityIdentifier user)
+    {
+        var security = new PipeSecurity();
+        security.SetOwner(user);
+        security.AddAccessRule(new PipeAccessRule(user, PipeAccessRights.FullControl, AccessControlType.Allow));
+        return security;
+    }
 
     private static (Recorder Recorder, LockScreenInputClient Client, Action Stop) StartPair(Func<bool> allowInput, bool verifyClient)
     {

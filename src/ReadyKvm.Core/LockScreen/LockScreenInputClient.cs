@@ -83,17 +83,28 @@ public sealed class LockScreenInputClient : IDisposable
         }
     }
 
-    /// <summary>True when the pipe's owner is the SYSTEM account.</summary>
-    public static bool IsOwnedBySystem(SafePipeHandle handle)
+    /// <summary>True when the pipe was created by the service (see <see cref="IsTrustedOwner"/>).</summary>
+    public static bool IsOwnedBySystem(SafePipeHandle handle) => OwnerOf(handle) is { } owner && IsTrustedOwner(owner);
+
+    /// <summary>
+    /// Owners that only the service (or something already running with full administrator rights) can produce:
+    /// SYSTEM, or the Administrators group, which Windows uses as the default owner for objects SYSTEM creates.
+    /// A program running as the signed-in user without elevation creates objects owned by the user's own account,
+    /// so it can never pass this check.
+    /// </summary>
+    public static bool IsTrustedOwner(SecurityIdentifier owner) =>
+        owner.IsWellKnown(WellKnownSidType.LocalSystemSid) || owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid);
+
+    private static SecurityIdentifier? OwnerOf(SafePipeHandle handle)
     {
         if (GetSecurityInfo(handle, SeKernelObject, OwnerSecurityInformation, out var owner, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, out var descriptor) != 0)
         {
-            return false;
+            return null;
         }
 
         try
         {
-            return owner != IntPtr.Zero && new SecurityIdentifier(owner).IsWellKnown(WellKnownSidType.LocalSystemSid);
+            return owner == IntPtr.Zero ? null : new SecurityIdentifier(owner);
         }
         finally
         {
@@ -125,7 +136,8 @@ public sealed class LockScreenInputClient : IDisposable
 
         if (!_verifyServer(pipe.SafePipeHandle))
         {
-            Log.Warn("Lock screen: the pipe isn't owned by the Ready KVM service; not sending input to it");
+            var owner = OwnerOf(pipe.SafePipeHandle)?.Value ?? "unknown";
+            Log.Warn($"Lock screen: the pipe isn't owned by the Ready KVM service (owner {owner}); not sending input to it");
             pipe.Dispose();
             _nextAttemptTicks = now + 10_000;
             return false;
