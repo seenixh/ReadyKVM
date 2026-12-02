@@ -17,16 +17,16 @@ public static class Log
 
     public static string? FilePath => _path;
 
-    public static void Initialize(string directory)
+    public static void Initialize(string directory, string fileName = "readykvm.log")
     {
         Directory.CreateDirectory(directory);
-        _path = Path.Combine(directory, "readykvm.log");
+        _path = Path.Combine(directory, fileName);
         try
         {
             var info = new FileInfo(_path);
             if (info.Exists && info.Length > 5_000_000)
             {
-                File.Move(_path, Path.Combine(directory, "readykvm.previous.log"), overwrite: true);
+                File.Move(_path, Path.Combine(directory, Path.GetFileNameWithoutExtension(fileName) + ".previous.log"), overwrite: true);
             }
         }
         catch

@@ -11,7 +11,9 @@
     <RootNamespace>ReadyKvm.App</RootNamespace>
     <ApplicationIcon>Assets\readykvm.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.3.1</Version>
+    <Version>0.4.0</Version>
+    <!-- Program.Main picks the role (app, service, lock-screen helper) before WPF starts. -->
+    <StartupObject>ReadyKvm.App.Program</StartupObject>
     <Product>Ready KVM</Product>
     <Description>Share one keyboard and mouse across your PCs.</Description>
     <!-- The WPF Fluent theme (ThemeMode) is still flagged experimental. -->
@@ -23,6 +25,16 @@
     <!-- WPF and WinForms both define Application, Clipboard, etc. Only WinForms' NotifyIcon is used, fully qualified. -->
     <Using Remove="System.Windows.Forms" />
     <Using Remove="System.Drawing" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- App.xaml is a plain page so Program.Main (not a generated Main) starts the app. -->
+    <ApplicationDefinition Remove="App.xaml" />
+    <Page Include="App.xaml" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.0" />
   </ItemGroup>
 
   <ItemGroup>

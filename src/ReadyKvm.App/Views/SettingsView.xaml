@@ -130,6 +130,24 @@
             </StackPanel>
         </Border>
 
+        <Border Style="{StaticResource Card}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="&#xE72E;" Style="{StaticResource Glyph}" FontSize="18" Margin="2,0,18,0" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                    <TextBlock Text="Use this PC's lock screen from other PCs" Style="{StaticResource CardTitle}" />
+                    <TextBlock Text="{Binding LockScreenStatus}" Style="{StaticResource CardDescription}" />
+                </StackPanel>
+                <Border x:Name="LockPill" Grid.Column="2" Style="{StaticResource Pill}" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding LockScreenState}" FontSize="12" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                </Border>
+            </Grid>
+        </Border>
+
         <!-- ================= Updates ================= -->
         <TextBlock Text="Updates" Style="{StaticResource SectionHeader}" />
         <Border Style="{StaticResource Card}">

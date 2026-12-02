@@ -31,6 +31,7 @@ public partial class App : Application
     private bool _toldAboutTray;
     private readonly Dictionary<Guid, ApprovalWindow> _approvalWindows = new();
     private UpdateService? _updates;
+    private ReadyKvm.Core.LockScreen.LockScreenInputClient? _lockScreen;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -139,6 +140,12 @@ public partial class App : Application
         }
 
         bridge.Engine = _host.Engine;
+
+        // While this PC is locked, input from other PCs goes to the lock-screen helper (installed as a service).
+        _lockScreen = new ReadyKvm.Core.LockScreen.LockScreenInputClient(
+            ReadyKvm.Core.LockScreen.LockScreenProtocol.PipeName(ReadyKvm.Core.LockScreen.SessionInfo.CurrentSessionId));
+        _host.Engine.UseInputRedirect(_lockScreen.TrySend);
+
         bridge.NotificationHandler = (title, message, path) => Dispatcher.BeginInvoke(() =>
         {
             if (_host.Settings.Current.ShowNotifications || path is not null)
@@ -249,6 +256,7 @@ public partial class App : Application
         }
 
         _clipboard?.Dispose();
+        _lockScreen?.Dispose();
         Log.Info("Ready KVM stopped");
         Log.Flush(TimeSpan.FromSeconds(1));
         base.OnExit(e);
@@ -331,6 +339,14 @@ public partial class App : Application
         if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.ConsoleDisconnect or SessionSwitchReason.RemoteConnect)
         {
             _host?.Engine.ReturnHome();
+        }
+
+        // Other PCs can keep using this one while it's locked, through the lock-screen helper.
+        if (_lockScreen is not null && e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.SessionUnlock)
+        {
+            var locked = e.Reason == SessionSwitchReason.SessionLock;
+            _lockScreen.Enabled = locked;
+            Log.Info(locked ? "This PC is locked: input from other PCs goes to the lock screen" : "This PC is unlocked");
         }
     }
 }

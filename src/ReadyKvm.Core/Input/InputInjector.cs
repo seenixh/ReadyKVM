@@ -18,6 +18,13 @@ public sealed class InputInjector
     private readonly Dictionary<ushort, (ushort Scan, bool Extended)> _keysDown = new();
     private readonly HashSet<MouseButton> _buttonsDown = new();
 
+    /// <summary>
+    /// While this PC is locked, Windows won't accept input from normal apps on the lock screen. If set, every
+    /// injected event is first offered to this redirect (the lock-screen helper); when it returns true the event
+    /// was delivered there and is not sent with SendInput.
+    /// </summary>
+    public Func<byte[], bool>? Redirect { get; set; }
+
     public bool IsKeyDown(ushort vk)
     {
         lock (_gate)
@@ -37,6 +44,11 @@ public sealed class InputInjector
     /// <summary>Moves the cursor to an absolute position in this PC's physical screen coordinates.</summary>
     public void MoveTo(int x, int y)
     {
+        if (Redirect?.Invoke(LockScreen.LockScreenProtocol.MoveTo(x, y)) == true)
+        {
+            return;
+        }
+
         var vx = Win32.GetSystemMetrics(Win32.SM_XVIRTUALSCREEN);
         var vy = Win32.GetSystemMetrics(Win32.SM_YVIRTUALSCREEN);
         var vw = Math.Max(2, Win32.GetSystemMetrics(Win32.SM_CXVIRTUALSCREEN));
@@ -69,6 +81,11 @@ public sealed class InputInjector
     /// <summary>Sends a button event without tracking (used to end a drag that started with the physical mouse).</summary>
     public void SendButtonRaw(MouseButton button, bool down)
     {
+        if (Redirect?.Invoke(LockScreen.LockScreenProtocol.Button(button, down)) == true)
+        {
+            return;
+        }
+
         var (flags, data) = button switch
         {
             MouseButton.Left => (down ? Win32.MOUSEEVENTF_LEFTDOWN : Win32.MOUSEEVENTF_LEFTUP, 0u),
@@ -89,8 +106,15 @@ public sealed class InputInjector
         }
     }
 
-    public void Wheel(int delta, bool horizontal) =>
+    public void Wheel(int delta, bool horizontal)
+    {
+        if (Redirect?.Invoke(LockScreen.LockScreenProtocol.Wheel(delta, horizontal)) == true)
+        {
+            return;
+        }
+
         SendMouse(0, 0, unchecked((uint)delta), horizontal ? Win32.MOUSEEVENTF_HWHEEL : Win32.MOUSEEVENTF_WHEEL);
+    }
 
     public void Key(ushort vk, ushort scan, bool extended, bool up)
     {
@@ -133,8 +157,13 @@ public sealed class InputInjector
         }
     }
 
-    private static void SendKey(ushort vk, ushort scan, bool extended, bool up)
+    private void SendKey(ushort vk, ushort scan, bool extended, bool up)
     {
+        if (Redirect?.Invoke(LockScreen.LockScreenProtocol.Key(vk, scan, extended, up)) == true)
+        {
+            return;
+        }
+
         var input = new Win32.INPUT
         {
             type = Win32.INPUT_KEYBOARD,

@@ -77,6 +77,15 @@ public sealed class SettingsViewModel : ObservableObject
         set => _host.Settings.Update(s => s.CheckForUpdates = value);
     }
 
+    /// <summary>The lock-screen service is installed and running.</summary>
+    public bool LockScreenOn => ServiceSetup.IsRunning();
+
+    public string LockScreenState => LockScreenOn ? "On" : "Off";
+
+    public string LockScreenStatus => LockScreenOn
+        ? "While this PC is locked, your other PCs can still move the pointer and type on its lock screen, for example to enter your PIN."
+        : "To turn this on, run the Ready KVM installer on this PC and keep “Let my other PCs use this PC's lock screen” selected.";
+
     public string MachineName => _host.Settings.Current.MachineName;
 
     public string MachineId => _host.LocalId.ToString();

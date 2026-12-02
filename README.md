@@ -28,6 +28,7 @@ Windows 11 (Fluent) interface and three additions:
 | Security key | A key shared by all PCs is the default pairing method. It's stored encrypted with Windows DPAPI. |
 | Auto-disable | Each rule triggers *while running* or *while focused*. While paused, Ready KVM removes its input hooks on that PC, which helps with anti-cheat, and the other PCs skip it. |
 | Updates | Twice a day, and from *Settings → Check for updates*, Ready KVM asks GitHub for the latest release. Nothing about you or your PCs is sent. When a newer version exists, *Download and install* fetches the installer from this repository's releases, checks its SHA-256 against the one GitHub publishes, and runs it. |
+| Lock screen | When a PC is locked, your other PCs can still move to it and type on its lock screen, for example to enter your PIN. This needs the small *Ready KVM lock screen helper* service, which the installer adds. |
 | Other | Notification-area icon, start with Windows, notifications, light/dark theme, and blocking specific PCs. |
 
 ## Build and run
@@ -58,6 +59,8 @@ The installer:
   you don't get firewall prompts;
 - can make Ready KVM **start when you sign in**. This is the same setting as *Start with Windows* inside
   the app;
+- installs the **lock screen helper** service, so your other PCs can use this PC's lock screen. This option
+  is on by default; untick it to leave it out;
 - closes a running copy during upgrades, and keeps your settings, pairings and approvals;
 - removes the firewall rule and the startup entry when you uninstall. Your settings in
   `%LOCALAPPDATA%\Ready KVM` are kept.
@@ -128,7 +131,7 @@ src/ReadyKvm.Core      everything that isn't UI (no WPF dependency)
   Trust/                current-network identification (Windows Network List Manager)
   ReadyKvmHost.cs          wires everything together
 src/ReadyKvm.App       WPF app: Fluent UI, tray icon, clipboard access, overlay windows
-tests/ReadyKvm.Core.Tests  103 unit and loopback integration tests
+tests/ReadyKvm.Core.Tests  112 unit and loopback integration tests
 ```
 
 **Controller model.** Whichever PC has the physical mouse and keyboard you're using is the controller.
@@ -164,15 +167,35 @@ the pre-shared secret as salt, and are confirmed by both sides. All traffic is A
 
 Discovery broadcasts carry no secrets.
 
+**Lock screen.** Windows shows the lock screen on a separate *secure desktop*, and ordinary programs can't
+send input there. The installer therefore adds a Windows service, *Ready KVM lock screen helper*, which runs
+as SYSTEM.
+
+- **Only while locked.** When your session locks, the service starts `ReadyKVM.exe --secure-agent` on the lock
+  screen, and stops it when you unlock. While the PC is unlocked, the service does nothing.
+- **How input reaches it.** While the PC is locked, Ready KVM passes input from your other PCs to the helper
+  over a local pipe (`LockScreen/`), and the helper sends it to the lock screen.
+- **Safeguards:**
+  - The helper only replays input while Windows reports the session as locked, so it can never act on UAC
+    prompts or an unlocked desktop. It exits when the session unlocks.
+  - It only accepts a connection from the same `ReadyKVM.exe` file, running in the same session.
+  - Its pipe is owned by SYSTEM, and only the signed-in user may connect.
+  - Ready KVM checks that the pipe is owned by SYSTEM before sending anything. Another program can't pose
+    as the helper to capture a PIN typed from another PC.
+
 ## Known limitations
 
 - **Tested on one PC only.** The unit and loopback tests cover the protocol, encryption, pairing,
   file transfer, layout and geometry, and the UI was checked by running it. Switching between real
   PCs, the drag & drop handoff and clipboard sync between machines still need testing on two or
   more PCs.
-- Windows doesn't let apps inject into the secure desktop. That means `Ctrl+Alt+Del`, the lock screen
-  and UAC prompts on a controlled PC can't be operated remotely. Locking the controller PC brings the
-  pointer home.
+- With the installer's lock screen helper, a locked PC's lock screen can be used from your other PCs. These
+  still can't be operated remotely:
+  - UAC (administrator permission) prompts, which are left out on purpose;
+  - `Ctrl+Alt+Del`, which Windows reserves. Most Windows 10/11 lock screens don't require it;
+  - the sign-in screen after a restart, before anyone has signed in. Ready KVM starts when you sign in.
+
+  Locking the PC whose mouse you're using brings the pointer home.
 - A normal (non-admin) app can't control windows running as administrator. Run Ready KVM as administrator
   on the PCs where you need that.
 - Discovery uses IPv4 broadcast on the local subnet. For other subnets or VPNs, connect by name or IP

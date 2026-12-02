@@ -169,6 +169,9 @@ public sealed class KvmEngine : IDisposable
         _injector.ReleaseAll();
     }
 
+    /// <summary>Routes input replayed for other PCs through <paramref name="redirect"/> first (the lock-screen helper while locked).</summary>
+    public void UseInputRedirect(Func<byte[], bool>? redirect) => _injector.Redirect = redirect;
+
     public PeerInfoMessage BuildLocalInfo()
     {
         lock (_gate)
