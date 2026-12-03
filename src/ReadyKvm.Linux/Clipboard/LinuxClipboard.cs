@@ -7,16 +7,20 @@ using ReadyKvm.Core.Diagnostics;
 namespace ReadyKvm.Linux.Clipboard;
 
 /// <summary>
-/// Shares the clipboard through the usual command-line tools: xclip or xsel (X11, and GNOME on Wayland through
-/// Xwayland), wl-clipboard (other Wayland desktops), or KDE's clipboard service (text only; the one SteamOS has).
-/// Text, images and copied files (as a list of file links) are supported. The clipboard is checked once a
-/// second, and right away when the pointer leaves this PC.
+/// Shares the clipboard. On Wayland desktops that let background apps use the clipboard (KDE Plasma, SteamOS,
+/// Sway, Hyprland...), Ready KVM uses it directly and hears about each copy right away. Elsewhere it uses the
+/// usual command-line tools, checking the clipboard once a second and right away when the pointer leaves this
+/// PC: xclip or xsel (X11, and GNOME on Wayland through Xwayland), wl-clipboard (other Wayland desktops), or KDE's
+/// clipboard service (text only). Text, images and copied files (as a list of file links) are supported.
 /// </summary>
 internal sealed partial class LinuxClipboard : IClipboardPlatform, IDisposable
 {
     private const string UriList = "text/uri-list";
     private const string GnomeCopiedFiles = "x-special/gnome-copied-files";
     private const string Png = "image/png";
+
+    /// <summary>The names text is offered under, the usual one first (the last three for apps running through Xwayland).</summary>
+    private static readonly string[] TextTypes = ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING", "TEXT"];
 
     /// <summary>The most text KDE's clipboard service can take: it goes in one command-line argument.</summary>
     private const int MaxKlipperBytes = 120_000;
@@ -53,6 +57,12 @@ internal sealed partial class LinuxClipboard : IClipboardPlatform, IDisposable
         }
 
         Log.Info($"Clipboard: using {_backend.Name}");
+        if (_backend is WaylandBackend wayland)
+        {
+            wayland.Changed += () => Changed?.Invoke();
+        }
+
+        // With the Wayland clipboard this only checks that the connection to the desktop still works.
         _timer = new Timer(_ => _ = PollAsync(urgent: false), null, PollInterval, PollInterval);
     }
 
@@ -100,24 +110,22 @@ internal sealed partial class LinuxClipboard : IClipboardPlatform, IDisposable
 
     public async Task WriteAsync(ClipboardContent content)
     {
-        if (_backend is null)
+        var formats = Formats(content, IsKde);
+        if (_backend is null || formats.Count == 0)
         {
             return;
         }
 
-        if (content.HasFiles)
+        if (_backend is WaylandBackend wayland)
         {
-            var (type, list) = FileList(content.Files!, IsKde);
-            await _backend.WriteAsync(type, Encoding.UTF8.GetBytes(list)).ConfigureAwait(false);
+            // It's offered in every format at once. The desktop then reports the copy like any other, and Ready KVM
+            // recognises it as what it just received.
+            wayland.Write(formats);
+            return;
         }
-        else if (content.Text is not null)
-        {
-            await _backend.WriteAsync("text/plain;charset=utf-8", Encoding.UTF8.GetBytes(content.Text)).ConfigureAwait(false);
-        }
-        else if (content.Png is not null)
-        {
-            await _backend.WriteAsync(Png, content.Png).ConfigureAwait(false);
-        }
+
+        // The tools take one format: the one the desktop's apps paste.
+        await _backend.WriteAsync(formats[0].Type, formats[0].Data).ConfigureAwait(false);
 
         // What we just wrote is not a change to send to other PCs.
         _lastSeen = await SnapshotAsync().ConfigureAwait(false);
@@ -155,7 +163,38 @@ internal sealed partial class LinuxClipboard : IClipboardPlatform, IDisposable
                 : $"{_backend.Name} (empty)";
     }
 
-    public void Dispose() => _timer?.Dispose();
+    public void Dispose()
+    {
+        _timer?.Dispose();
+        (_backend as IDisposable)?.Dispose();
+    }
+
+    /// <summary>
+    /// What to put on the clipboard, in each format it's offered in, the one this desktop's apps paste first.
+    /// Copied files are offered as a file list in both file managers' formats, and as text (their paths).
+    /// </summary>
+    internal static IReadOnlyList<(string Type, byte[] Data)> Formats(ClipboardContent content, bool kde)
+    {
+        static IEnumerable<(string, byte[])> AsText(string text)
+        {
+            var bytes = Encoding.UTF8.GetBytes(text);
+            return TextTypes.Select(type => (type, bytes));
+        }
+
+        if (content.HasFiles)
+        {
+            var (type, list) = FileList(content.Files!, kde);
+            var (otherType, otherList) = FileList(content.Files!, !kde);
+            return [(type, Encoding.UTF8.GetBytes(list)), (otherType, Encoding.UTF8.GetBytes(otherList)), .. AsText(string.Join("\n", content.Files!))];
+        }
+
+        if (content.Text is not null)
+        {
+            return [.. AsText(content.Text)];
+        }
+
+        return content.Png is not null ? [(Png, content.Png)] : [];
+    }
 
     /// <summary>
     /// Copied files in the format the desktop's file manager pastes: GNOME Files, Nemo, Caja and Thunar read
@@ -357,6 +396,13 @@ internal sealed partial class LinuxClipboard : IClipboardPlatform, IDisposable
 
     private async Task CheckAsync()
     {
+        if (_backend is WaylandBackend wayland)
+        {
+            wayland.Reconnect();
+            ReportProblem(wayland.LastProblem);
+            return;
+        }
+
         try
         {
             var snapshot = await SnapshotAsync().ConfigureAwait(false);
@@ -424,6 +470,12 @@ internal sealed partial class LinuxClipboard : IClipboardPlatform, IDisposable
         IBackend? Xsel() => x11 && Tools.Find("xsel") is { } path ? new XselBackend(path) : null;
         IBackend? WlClipboard() => wayland && Tools.Find("wl-paste") is { } paste && Tools.Find("wl-copy") is { } copy ? new WlClipboardBackend(paste, copy) : null;
         IBackend? Klipper() => kde && Tools.Find("gdbus") is { } path ? new KlipperBackend(path) : null;
+
+        // The desktop's own Wayland clipboard, where it lets background apps use it (not GNOME).
+        if (WaylandBackend.TryCreate() is { } direct)
+        {
+            return direct;
+        }
 
         return (wayland, gnome, kde) switch
         {
@@ -592,6 +644,187 @@ internal sealed partial class LinuxClipboard : IClipboardPlatform, IDisposable
 
         private static string[] Call(string method) =>
             ["call", "--session", "--dest", "org.kde.klipper", "--object-path", "/klipper", "--method", "org.kde.klipper.klipper." + method];
+    }
+
+    /// <summary>The desktop's own clipboard, over Wayland (see <see cref="DataControlClient"/>).</summary>
+    private sealed class WaylandBackend : IBackend, IDisposable
+    {
+        private const int MaxReadBytes = 64 * 1024 * 1024;
+        private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(3);
+        private static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(5);
+        private static readonly TimeSpan RetryInterval = TimeSpan.FromSeconds(10);
+
+        private readonly object _gate = new();
+        private DataControlClient? _client;
+        private DateTime _lastAttempt;
+
+        private WaylandBackend(DataControlClient client)
+        {
+            Attach(client);
+        }
+
+        /// <summary>Something was copied (here, or put on the clipboard by Ready KVM).</summary>
+        public event Action? Changed;
+
+        public string Name => "Wayland clipboard";
+
+        public string? LastProblem { get; private set; }
+
+        public bool CanWriteFiles => true;
+
+        public bool ReportsFilesAsText => false;
+
+        /// <summary>Connects to the desktop's clipboard, or returns null if it isn't a Wayland desktop that allows it.</summary>
+        public static WaylandBackend? TryCreate()
+        {
+            if (FindSocket() is not { } path)
+            {
+                return null;
+            }
+
+            try
+            {
+                var client = DataControlClient.Connect(path, ConnectTimeout);
+                Log.Info($"Clipboard: connected to the desktop's clipboard ({client.Protocol})");
+                return new WaylandBackend(client);
+            }
+            catch (Exception ex)
+            {
+                Log.Info($"Clipboard: can't use the desktop's Wayland clipboard directly: {ex.Message}");
+                return null;
+            }
+        }
+
+        /// <summary>Where the desktop's Wayland socket is, or null if there isn't one.</summary>
+        internal static string? FindSocket()
+        {
+            var display = Environment.GetEnvironmentVariable("WAYLAND_DISPLAY");
+            if (string.IsNullOrEmpty(display))
+            {
+                // A background service may have started before the desktop shared its settings: try the usual
+                // name, unless this is an X11 desktop.
+                if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY")))
+                {
+                    return null;
+                }
+
+                display = "wayland-0";
+            }
+
+            if (!display.StartsWith('/'))
+            {
+                var runtimeDir = Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR");
+                display = Path.Combine(string.IsNullOrEmpty(runtimeDir) ? $"/run/user/{Native.Libc.getuid()}" : runtimeDir, display);
+            }
+
+            return File.Exists(display) ? display : null;
+        }
+
+        /// <summary>Connects again if the connection to the desktop ended (tried every 10 seconds at most).</summary>
+        public void Reconnect() => Client();
+
+        public Task<IReadOnlySet<string>> ListTypesAsync() =>
+            Task.FromResult<IReadOnlySet<string>>(Client()?.SelectionTypes().ToHashSet(StringComparer.Ordinal) ?? new HashSet<string>());
+
+        public async Task<string?> ReadTextAsync()
+        {
+            var types = Client()?.SelectionTypes() ?? [];
+            foreach (var wanted in TextTypes)
+            {
+                if (types.FirstOrDefault(t => t.Equals(wanted, StringComparison.OrdinalIgnoreCase)) is { } type)
+                {
+                    return await ReadAsync(type).ConfigureAwait(false) is { } bytes ? Encoding.UTF8.GetString(bytes) : null;
+                }
+            }
+
+            return null;
+        }
+
+        public async Task<byte[]?> ReadAsync(string type)
+        {
+            if (Client() is not { } client)
+            {
+                return null;
+            }
+
+            try
+            {
+                var data = await client.ReceiveAsync(type, MaxReadBytes, ReadTimeout).ConfigureAwait(false);
+                LastProblem = null;
+                return data;
+            }
+            catch (Exception ex)
+            {
+                LastProblem = ex.Message;
+                return null;
+            }
+        }
+
+        public Task WriteAsync(string type, byte[] data)
+        {
+            Write([(type, data)]);
+            return Task.CompletedTask;
+        }
+
+        public void Write(IReadOnlyList<(string Type, byte[] Data)> formats) =>
+            (Client() ?? throw new IOException(LastProblem ?? "not connected to the desktop's clipboard")).SetSelection(formats);
+
+        public void Dispose()
+        {
+            lock (_gate)
+            {
+                _client?.Dispose();
+                _client = null;
+            }
+        }
+
+        private DataControlClient? Client()
+        {
+            lock (_gate)
+            {
+                if (_client is { IsAlive: true })
+                {
+                    return _client;
+                }
+
+                if (_client is not null)
+                {
+                    LastProblem = _client.Problem;
+                    _client.SelectionChanged -= OnChanged;
+                    _client.Dispose();
+                    _client = null;
+                    Log.Warn($"Clipboard: lost the connection to the desktop's clipboard: {LastProblem}");
+                }
+
+                if (DateTime.UtcNow - _lastAttempt < RetryInterval)
+                {
+                    return null;
+                }
+
+                _lastAttempt = DateTime.UtcNow;
+                try
+                {
+                    Attach(DataControlClient.Connect(FindSocket() ?? throw new IOException("the desktop's Wayland socket is gone"), ConnectTimeout));
+                    LastProblem = null;
+                    Log.Info("Clipboard: connected to the desktop's clipboard again");
+                    return _client;
+                }
+                catch (Exception ex)
+                {
+                    LastProblem = $"can't connect to the desktop's clipboard: {ex.Message}";
+                    return null;
+                }
+            }
+        }
+
+        private void Attach(DataControlClient client)
+        {
+            _client = client;
+            _lastAttempt = DateTime.UtcNow;
+            client.SelectionChanged += OnChanged;
+        }
+
+        private void OnChanged() => Changed?.Invoke();
     }
 
     private static IReadOnlySet<string> Lines(byte[]? output) =>

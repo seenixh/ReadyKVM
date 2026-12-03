@@ -9,7 +9,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>readykvm</AssemblyName>
     <RootNamespace>ReadyKvm.Linux</RootNamespace>
-    <Version>0.5.3</Version>
+    <Version>0.5.4</Version>
     <Product>Ready KVM</Product>
     <!-- Culture data isn't needed, and SteamOS may not have ICU installed. -->
     <InvariantGlobalization>true</InvariantGlobalization>

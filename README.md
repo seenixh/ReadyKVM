@@ -54,7 +54,8 @@ The installer runs as your user, so it also works on SteamOS's read-only system.
 - adds a background service (`systemctl --user`) that starts Ready KVM when you log in to the desktop;
 - asks for your password once if your user can't use `/dev/uinput` yet, and adds a udev rule
   (`/etc/udev/rules.d/60-readykvm-uinput.rules`) that lets whoever is using the PC use it. SteamOS already allows it;
-- suggests a clipboard tool if none is installed: `xclip` on X11 and GNOME, `wl-clipboard` on other Wayland desktops.
+- suggests `xclip` on X11 and GNOME desktops if no clipboard tool is installed. Other Wayland desktops, such
+  as KDE Plasma (SteamOS's too), Sway and Hyprland, need nothing extra.
 
 **Pair.** Run `readykvm key` on the Linux PC to see its security key. In Ready KVM on Windows, open
 *Devices*, click *Pair* on the Linux PC and enter that key. Windows remembers the key for that PC only, so
@@ -80,13 +81,13 @@ says) and a keyboard. The desktop treats them as hardware, so they work on X11 a
 screen. Keys are sent as physical key positions, so the Linux PC applies its own keyboard layout. The
 screen layout comes from the X server (Xwayland on Wayland desktops), else from the kernel.
 
-**What works:** pointer, buttons, scrolling and keys; clipboard text both ways, plus images and copied
-files with `xclip` or `wl-clipboard` (files paste in the file manager); files dragged onto the Linux PC are
-saved to `~/Downloads/Ready KVM`. On KDE without those tools, as on SteamOS, Ready KVM uses KDE's own
-clipboard. Text goes both ways, and files copied in Dolphin can be pasted on your other PCs. Files copied
-elsewhere can't be pasted on the Linux PC, so drag them there instead. Images need `wl-clipboard`, because
-KDE's Wayland session doesn't share the clipboard with X11 tools like `xclip` in the background.
-`readykvm status` shows what the clipboard holds, or why it can't be read.
+**What works:** pointer, buttons, scrolling and keys; the clipboard both ways, with text, images and copied
+files (files paste in the file manager); files dragged onto the Linux PC are saved to `~/Downloads/Ready KVM`.
+On Wayland desktops that let background apps use the clipboard (KDE Plasma and SteamOS, Sway, Hyprland),
+Ready KVM uses it directly through Wayland's data-control protocol and needs no other program. GNOME doesn't
+allow that, so there it uses `xclip` through Xwayland, as on X11 desktops. Without any of these, KDE's own
+clipboard service still shares text, and files copied in Dolphin. `readykvm status` shows what the
+clipboard holds, or why it can't be read.
 
 **Not yet:**
 
@@ -211,9 +212,9 @@ src/ReadyKvm.Core      everything shared by Windows and Linux (plain .NET, no OS
 src/ReadyKvm.Windows   Windows platform: low-level hooks (WH_MOUSE_LL / WH_KEYBOARD_LL), SendInput,
                        monitors, DPAPI, network profiles (Network List Manager), lock screen helper
 src/ReadyKvm.App       WPF app: Fluent UI, tray icon, clipboard access, overlay windows
-src/ReadyKvm.Linux     the readykvm command: uinput virtual devices, key mapping, XRandR monitors, clipboard tools
+src/ReadyKvm.Linux     the readykvm command: uinput virtual devices, key mapping, XRandR monitors, Wayland clipboard
 linux/                 Linux installer, systemd user service and package script
-tests/ReadyKvm.Core.Tests  167 unit and loopback integration tests
+tests/ReadyKvm.Core.Tests  179 unit and loopback integration tests
 ```
 
 **Controller model.** Whichever PC has the physical mouse and keyboard you're using is the controller.
@@ -271,8 +272,9 @@ as SYSTEM.
   file transfer, layout and geometry, and the UI was checked by running it. Switching between real
   PCs, the drag & drop handoff and clipboard sync between machines still need testing on two or
   more PCs.
-- **The Linux version is new.** It has connected and paired on SteamOS and an Ubuntu virtual machine, but
-  is otherwise lightly tested. See [Linux](#linux) for what it can't do yet.
+- **The Linux version is new.** It has connected, paired and shared text and files on SteamOS and an Ubuntu
+  virtual machine, but is otherwise lightly tested. Using the Wayland clipboard directly (0.5.4) is tested
+  against a simulated desktop only so far. See [Linux](#linux) for what it can't do yet.
 - With the installer's lock screen helper, a locked PC's lock screen can be used from your other PCs. These
   still can't be operated remotely:
   - UAC (administrator permission) prompts, which are left out on purpose;

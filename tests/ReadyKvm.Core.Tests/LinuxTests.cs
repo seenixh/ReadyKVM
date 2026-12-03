@@ -5,6 +5,7 @@ using ReadyKvm.Core.Geometry;
 using ReadyKvm.Linux.Clipboard;
 using ReadyKvm.Linux.Display;
 using ReadyKvm.Linux.Input;
+using ReadyKvm.Linux.Native;
 
 namespace ReadyKvm.Core.Tests;
 
@@ -71,6 +72,12 @@ public class LinuxTests
         Assert.Equal(28, Unsafe.SizeOf<UinputAbsSetup>());
         Assert.Equal(24, Unsafe.SizeOf<InputEvent>());
         Assert.Equal(56, Marshal.SizeOf<XRRMonitorInfo>());
+
+        // struct msghdr, iovec and pollfd, for the Wayland clipboard (64-bit Linux).
+        Assert.Equal(56, Unsafe.SizeOf<Libc.MsgHdr>());
+        Assert.Equal([0, 8, 16, 24, 32, 40, 48], new[] { "Name", "NameLength", "Iov", "IovLength", "Control", "ControlLength", "Flags" }.Select(f => (int)Marshal.OffsetOf<Libc.MsgHdr>(f)));
+        Assert.Equal(16, Unsafe.SizeOf<Libc.IoVec>());
+        Assert.Equal(8, Unsafe.SizeOf<Libc.PollFd>());
     }
 
     [Fact]

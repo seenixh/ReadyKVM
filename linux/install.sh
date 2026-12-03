@@ -98,12 +98,15 @@ if [ ! -w /dev/uinput ]; then
 fi
 
 # ---- clipboard tools ---------------------------------------------------------------------------------------
-if ! has xclip && ! has xsel && ! has wl-copy; then
+# On Wayland desktops other than GNOME (KDE Plasma and SteamOS, Sway, Hyprland...), Ready KVM uses the
+# desktop's clipboard directly. GNOME and X11 desktops need xclip.
+case "${XDG_CURRENT_DESKTOP:-}" in
+    *GNOME* | *gnome*) needs_tool=true ;;
+    *) if [ -n "${WAYLAND_DISPLAY:-}" ]; then needs_tool=false; else needs_tool=true; fi ;;
+esac
+if $needs_tool && ! has xclip && ! has xsel && ! has wl-copy; then
     os_id=$(. /etc/os-release 2>/dev/null && printf '%s' "${ID:-}")
-    case "${XDG_CURRENT_DESKTOP:-}" in
-        *GNOME* | *gnome*) want=xclip ;;
-        *) if [ -n "${WAYLAND_DISPLAY:-}" ]; then want=wl-clipboard; else want=xclip; fi ;;
-    esac
+    want=xclip
     install_cmd=""
     if [ "$os_id" != steamos ]; then
         if has apt-get; then install_cmd="sudo apt install $want"
