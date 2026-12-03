@@ -174,8 +174,17 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
     /// Connects to a PC by host name or IP (optionally "host:port"). Returns null when the connection was made
     /// (it may still be waiting for approval) or an error message.
     /// </summary>
-    public async Task<string?> ConnectManualAsync(string target)
+    /// <param name="pairingKey">
+    /// The other PC's security key, to pair with it without changing this PC's own key. Once paired, this PC
+    /// remembers that key for that PC only.
+    /// </param>
+    public async Task<string?> ConnectManualAsync(string target, string? pairingKey = null)
     {
+        if (pairingKey is not null && !SecurityKey.IsValid(pairingKey))
+        {
+            return $"A security key needs at least {SecurityKey.MinimumLength} letters or digits.";
+        }
+
         target = target.Trim();
         var port = _settings.Current.TcpPort;
         var host = target;
@@ -204,16 +213,29 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
             return $"Could not find a PC called \"{host}\" on the network.";
         }
 
-        var modes = _trustedActive()
-            ? new[] { AuthMode.TrustedNetwork, AuthMode.SecurityKey }
-            : new[] { AuthMode.SecurityKey };
+        var attempts = new List<(AuthMode Mode, HandshakeSecret Secret)>();
+        if (pairingKey is not null)
+        {
+            attempts.Add((AuthMode.SecurityKey, HandshakeSecret.FromKey(pairingKey)));
+        }
+        else
+        {
+            if (_trustedActive())
+            {
+                attempts.Add((AuthMode.TrustedNetwork, HandshakeSecret.TrustedNetwork));
+            }
+
+            // A PC already paired at that address may use the key it was paired with.
+            var known = _peers.Values.FirstOrDefault(p => address.Equals(p.Address) && (p.Port == port || p.Port == 0));
+            attempts.AddRange(GetSecrets(AuthMode.SecurityKey, known?.Id ?? Guid.Empty).Select(s => (AuthMode.SecurityKey, s)));
+        }
 
         string? error = null;
-        foreach (var mode in modes)
+        foreach (var (mode, secret) in attempts)
         {
             try
             {
-                var connection = await ConnectToAsync(new IPEndPoint(address, port), mode, _cts.Token).ConfigureAwait(false);
+                var connection = await ConnectToAsync(new IPEndPoint(address, port), mode, secret, _cts.Token).ConfigureAwait(false);
                 lock (_gate)
                 {
                     _notNow.Remove(connection.RemoteId); // connecting on purpose means "ask me again"
@@ -225,7 +247,7 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
             catch (HandshakeException ex)
             {
                 error = ex.Message;
-                if (ex.Reason != HandshakeFailure.TrustedNetworkUnavailable)
+                if (ex.Reason is not (HandshakeFailure.TrustedNetworkUnavailable or HandshakeFailure.AuthenticationFailed))
                 {
                     break;
                 }
@@ -437,12 +459,15 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
         _discovery?.AnnounceSoon();
     }
 
-    /// <summary>Called after the security key changes: reconnects key-based connections with the new key.</summary>
+    /// <summary>
+    /// Called after this PC's security key changes: drops connections made with the old key. PCs paired with a
+    /// key of their own stay connected.
+    /// </summary>
     public void OnSecurityKeyChanged()
     {
         foreach (var peer in _peers.Values)
         {
-            if (peer.Connection is { Mode: AuthMode.SecurityKey } c)
+            if (peer.Connection is { Mode: AuthMode.SecurityKey } c && !KeysFor(peer.Id).Any(k => SecurityKey.AreSame(k, c.UsedKey)))
             {
                 c.Close("Security key changed");
             }
@@ -479,16 +504,36 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
     }
 
     // IHandshakePolicy
-    public byte[]? GetPsk(AuthMode mode) => mode switch
+    public IReadOnlyList<HandshakeSecret> GetSecrets(AuthMode mode, Guid peerId) => mode switch
     {
-        AuthMode.SecurityKey when SecurityKey.IsValid(_settings.Current.SecurityKey) => SecurityKey.DerivePsk(_settings.Current.SecurityKey),
-        AuthMode.TrustedNetwork when _trustedActive() => SecurityKey.TrustedNetworkPsk,
-        _ => null,
+        AuthMode.SecurityKey => KeysFor(peerId).Select(HandshakeSecret.FromKey).ToList(),
+        AuthMode.TrustedNetwork when _trustedActive() => [HandshakeSecret.TrustedNetwork],
+        _ => [],
     };
 
     public bool IsBlocked(Guid peerId) => _settings.Current.BlockedPeers.Any(b => b.Id == peerId);
 
-    internal async Task<PeerConnection> ConnectToAsync(IPEndPoint endPoint, AuthMode mode, CancellationToken ct)
+    /// <summary>The security keys that work with a PC: the key it was paired with, if that isn't this PC's own key, then this PC's own key.</summary>
+    private List<string> KeysFor(Guid peerId)
+    {
+        var settings = _settings.Current;
+        var keys = new List<string>(2);
+        if (peerId != Guid.Empty
+            && settings.ApprovedPeers.FirstOrDefault(a => a.Id == peerId)?.PairingKey is { } paired
+            && SecurityKey.IsValid(paired))
+        {
+            keys.Add(paired);
+        }
+
+        if (SecurityKey.IsValid(settings.SecurityKey) && !keys.Any(k => SecurityKey.AreSame(k, settings.SecurityKey)))
+        {
+            keys.Add(settings.SecurityKey);
+        }
+
+        return keys;
+    }
+
+    internal async Task<PeerConnection> ConnectToAsync(IPEndPoint endPoint, AuthMode mode, HandshakeSecret secret, CancellationToken ct)
     {
         var client = new TcpClient(endPoint.AddressFamily) { NoDelay = true };
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -496,7 +541,7 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
         try
         {
             await client.ConnectAsync(endPoint, timeout.Token).ConfigureAwait(false);
-            var channel = await SecureChannel.ConnectAsync(client.GetStream(), _identity, mode, this, timeout.Token).ConfigureAwait(false);
+            var channel = await SecureChannel.ConnectAsync(client.GetStream(), _identity, mode, secret, this, timeout.Token).ConfigureAwait(false);
             return new PeerConnection(client, channel);
         }
         catch
@@ -805,10 +850,15 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
         PeersChanged?.Invoke();
     }
 
-    /// <summary>Remembers a PC as approved, pinned to the identity key it just proved.</summary>
+    /// <summary>
+    /// Remembers a PC as approved, pinned to the identity key it just proved. For a connection made with a
+    /// security key other than this PC's own (the other PC's key, entered to pair with it), it also remembers that
+    /// key for this PC, so pairing another PC or changing this PC's key doesn't break this pairing.
+    /// </summary>
     private void RecordApproval(PeerConnection connection, string method)
     {
         var key = Convert.ToBase64String(connection.RemoteIdentityKey);
+        var usedKey = connection.Mode == AuthMode.SecurityKey ? connection.UsedKey : null;
         _settings.Update(s =>
         {
             var entry = s.ApprovedPeers.FirstOrDefault(a => a.Id == connection.RemoteId);
@@ -820,6 +870,11 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
 
             entry.Name = connection.RemoteName;
             entry.IdentityKey = key;
+            if (usedKey is not null)
+            {
+                // Connected with this PC's own key: the other PC uses that key now, so an older pairing key is stale.
+                entry.PairingKey = SecurityKey.AreSame(usedKey, s.SecurityKey) ? null : usedKey;
+            }
         });
     }
 
@@ -984,7 +1039,30 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
             peer.State = PeerState.Connecting;
             PeersChanged?.Invoke();
             var port = peer.Port > 0 ? peer.Port : _settings.Current.TcpPort;
-            var connection = await ConnectToAsync(new IPEndPoint(peer.Address, port), mode, _cts.Token).ConfigureAwait(false);
+
+            // Try each key that may work with this PC (the one it was paired with, then this PC's own).
+            PeerConnection? connection = null;
+            HandshakeException? failure = null;
+            foreach (var secret in GetSecrets(mode, peer.Id))
+            {
+                try
+                {
+                    connection = await ConnectToAsync(new IPEndPoint(peer.Address, port), mode, secret, _cts.Token).ConfigureAwait(false);
+                    break;
+                }
+                catch (HandshakeException ex) when (ex.Reason == HandshakeFailure.AuthenticationFailed)
+                {
+                    failure = ex;
+                }
+            }
+
+            if (connection is null)
+            {
+                throw failure ?? new HandshakeException(
+                    mode == AuthMode.TrustedNetwork ? HandshakeFailure.TrustedNetworkUnavailable : HandshakeFailure.AuthenticationFailed,
+                    mode == AuthMode.TrustedNetwork ? "This PC is not on a trusted network." : "No security key is set.");
+            }
+
             Admit(connection, peer.Address, port);
         }
         catch (HandshakeException ex)

@@ -9,11 +9,14 @@ public class SecurityTests
 {
     private sealed class Policy(string key, bool trusted, params Guid[] blocked) : IHandshakePolicy
     {
-        public byte[]? GetPsk(AuthMode mode) => mode switch
+        /// <summary>Further keys accepted on top of <c>key</c> (like a key a PC was paired with).</summary>
+        public string[] AlsoAccepted { get; init; } = [];
+
+        public IReadOnlyList<HandshakeSecret> GetSecrets(AuthMode mode, Guid peerId) => mode switch
         {
-            AuthMode.SecurityKey => SecurityKey.DerivePsk(key),
-            AuthMode.TrustedNetwork when trusted => SecurityKey.TrustedNetworkPsk,
-            _ => null,
+            AuthMode.SecurityKey => AlsoAccepted.Append(key).Select(HandshakeSecret.FromKey).ToList(),
+            AuthMode.TrustedNetwork when trusted => [HandshakeSecret.TrustedNetwork],
+            _ => [],
         };
 
         public bool IsBlocked(Guid peerId) => blocked.Contains(peerId);
@@ -119,6 +122,32 @@ public class SecurityTests
     {
         var ex = await Assert.ThrowsAsync<HandshakeException>(() =>
             HandshakeAsync(AuthMode.SecurityKey, new Policy(SecurityKey.Generate(), false), new Policy(SecurityKey.Generate(), false)));
+        Assert.Equal(HandshakeFailure.AuthenticationFailed, ex.Reason);
+    }
+
+    [Fact]
+    public async Task Server_accepts_any_key_it_knows_for_the_pc_and_both_sides_know_which()
+    {
+        // The server's own key differs, but it was paired with the client's key: either key works.
+        var clientKey = SecurityKey.Generate();
+        var serverPolicy = new Policy(SecurityKey.Generate(), false) { AlsoAccepted = [clientKey] };
+        var (client, server) = await HandshakeAsync(AuthMode.SecurityKey, new Policy(clientKey, false), serverPolicy);
+        using (client)
+        using (server)
+        {
+            Assert.Equal(clientKey, client.UsedKey);
+            Assert.Equal(clientKey, server.UsedKey);
+
+            var payload = RandomNumberGenerator.GetBytes(1000);
+            await client.SendAsync(payload, default);
+            Assert.Equal(payload, await server.ReceiveAsync(default));
+            await server.SendAsync(payload, default);
+            Assert.Equal(payload, await client.ReceiveAsync(default));
+        }
+
+        // A key the server doesn't know for this PC still fails.
+        var ex = await Assert.ThrowsAsync<HandshakeException>(() =>
+            HandshakeAsync(AuthMode.SecurityKey, new Policy(SecurityKey.Generate(), false), serverPolicy));
         Assert.Equal(HandshakeFailure.AuthenticationFailed, ex.Reason);
     }
 

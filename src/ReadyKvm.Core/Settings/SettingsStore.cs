@@ -68,6 +68,12 @@ public sealed class SettingsStore
             settings.SecurityKey = SecurityKey.Generate();
         }
 
+        foreach (var peer in settings.ApprovedPeers)
+        {
+            peer.PairingKey = Unprotect(peer.ProtectedPairingKey) is { } pairingBytes && Encoding.UTF8.GetString(pairingBytes) is var pairing
+                && SecurityKey.IsValid(pairing) ? pairing : null;
+        }
+
         settings.IdentityKey = Unprotect(settings.ProtectedIdentityKey) ?? Array.Empty<byte>();
         if (!LocalIdentity.IsValidKey(settings.IdentityKey))
         {
@@ -110,6 +116,11 @@ public sealed class SettingsStore
             Directory.CreateDirectory(DirectoryPath);
             settings.ProtectedSecurityKey = Protect(Encoding.UTF8.GetBytes(settings.SecurityKey));
             settings.ProtectedIdentityKey = Protect(settings.IdentityKey);
+            foreach (var peer in settings.ApprovedPeers)
+            {
+                peer.ProtectedPairingKey = peer.PairingKey is { Length: > 0 } pairing ? Protect(Encoding.UTF8.GetBytes(pairing)) : null;
+            }
+
             var temp = FilePath + ".tmp";
             File.WriteAllText(temp, JsonSerializer.Serialize(settings, AppSettings.JsonOptions));
             File.Move(temp, FilePath, overwrite: true);

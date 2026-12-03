@@ -8,10 +8,12 @@ Wayland. This PC can't yet control the others with its own mouse and keyboard.
 Install
   sh install.sh
 
-Then use the same security key on every PC:
-  readykvm key XXXX-XXXX-XXXX-XXXX     (the key from Ready KVM on Windows, under Network & security)
+Then pair it. Show this PC's security key:
+  readykvm key
 
-and on Windows, open Ready KVM's Devices page and drag this PC next to the others.
+In Ready KVM on Windows, open Devices, click Pair on this PC and enter that key. Then drag its tile to
+where this PC sits on your desk. Each Windows PC remembers the key it paired with, so you can pair
+several Linux PCs, each with its own key.
 
 Commands
   readykvm status          what Ready KVM is doing, and which PCs it sees

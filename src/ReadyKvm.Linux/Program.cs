@@ -173,9 +173,8 @@ internal static class Program
         }
 
         text.AppendLine();
-        text.AppendLine("Every PC must use the same security key. To use the key from Ready KVM on Windows (Network & security), run:");
-        text.AppendLine("  readykvm key XXXX-XXXX-XXXX-XXXX");
-        text.AppendLine("Then place this PC next to the others in Ready KVM's Devices page on Windows.");
+        text.AppendLine("To pair: in Ready KVM on Windows, open Devices, click Pair on this PC, and enter this PC's security key");
+        text.AppendLine($"({(UnderSystemd ? "'readykvm key' shows it" : "shown above")}). Then drag its tile to where this PC sits on your desk.");
         if (!UnderSystemd)
         {
             text.AppendLine("Press Ctrl+C to stop.");
@@ -244,8 +243,9 @@ internal static class Program
         {
             Console.WriteLine(ReadSettings(dataDir, out _).SecurityKey);
             Console.WriteLine();
-            Console.WriteLine("Every PC must use the same key. 'readykvm key XXXX-XXXX-XXXX-XXXX' uses another PC's key;");
-            Console.WriteLine("'readykvm key new' makes a new one (then enter it on the other PCs).");
+            Console.WriteLine("To pair, click Pair on this PC under Devices in Ready KVM on Windows, and enter this key.");
+            Console.WriteLine("'readykvm key XXXX-XXXX-XXXX-XXXX' switches to another PC's key instead.");
+            Console.WriteLine("'readykvm key new' makes a new key (PCs paired with the old one then need pairing again).");
             return 0;
         }
 

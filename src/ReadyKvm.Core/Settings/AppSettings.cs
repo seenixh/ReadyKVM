@@ -41,6 +41,16 @@ public sealed class ApprovedPeer
 
     /// <summary>How it was approved, e.g. "Approved on this PC" or "Paired with the security key".</summary>
     public string Method { get; set; } = string.Empty;
+
+    /// <summary>The pairing key, encrypted like the security key.</summary>
+    public string? ProtectedPairingKey { get; set; }
+
+    /// <summary>
+    /// The security key this PC was paired with when it isn't this PC's own key (for example the other PC's key,
+    /// entered on the Devices page). It keeps working when this PC's own key changes or another PC is paired.
+    /// </summary>
+    [JsonIgnore]
+    public string? PairingKey { get; set; }
 }
 
 public sealed class BlockedPeer
@@ -167,6 +177,11 @@ public sealed class AppSettings
         var copy = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(this, JsonOptions), JsonOptions)!;
         copy.SecurityKey = SecurityKey;
         copy.IdentityKey = IdentityKey;
+        for (var i = 0; i < ApprovedPeers.Count; i++)
+        {
+            copy.ApprovedPeers[i].PairingKey = ApprovedPeers[i].PairingKey;
+        }
+
         return copy;
     }
 }

@@ -39,6 +39,9 @@ public static class SecurityKey
 
     public static bool IsValid(string? key) => Normalize(key).Length >= MinimumLength;
 
+    /// <summary>True when both are the same key, however they are written.</summary>
+    public static bool AreSame(string? a, string? b) => Normalize(a) == Normalize(b);
+
     public static string Format(string key)
     {
         var normalized = Normalize(key);

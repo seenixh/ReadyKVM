@@ -36,11 +36,32 @@ public sealed class HandshakeException : Exception
     public HandshakeFailure Reason { get; }
 }
 
+/// <summary>A pre-shared secret for the handshake, with the security key it comes from (null in trusted network mode).</summary>
+public sealed class HandshakeSecret
+{
+    public static readonly HandshakeSecret TrustedNetwork = new(SecurityKey.TrustedNetworkPsk, null);
+
+    private HandshakeSecret(byte[] psk, string? key)
+    {
+        Psk = psk;
+        Key = key;
+    }
+
+    public byte[] Psk { get; }
+
+    public string? Key { get; }
+
+    public static HandshakeSecret FromKey(string key) => new(SecurityKey.DerivePsk(key), SecurityKey.Format(key));
+}
+
 /// <summary>Supplies secrets and access rules to the handshake.</summary>
 public interface IHandshakePolicy
 {
-    /// <summary>Returns the pre-shared secret for a mode, or null if that mode is not allowed right now.</summary>
-    byte[]? GetPsk(AuthMode mode);
+    /// <summary>
+    /// The secrets this PC accepts from a PC in a mode, the likeliest first. Empty if that mode is not allowed right
+    /// now. <see cref="Guid.Empty"/> asks for the secrets to use with a PC that isn't known yet.
+    /// </summary>
+    IReadOnlyList<HandshakeSecret> GetSecrets(AuthMode mode, Guid peerId);
 
     bool IsBlocked(Guid peerId);
 }
@@ -59,6 +80,10 @@ public interface IHandshakePolicy
 /// which authorizes both ends. In <see cref="AuthMode.TrustedNetwork"/> mode it is a fixed value: traffic is
 /// still encrypted, and the identity proof lets the user approve each new PC once (comparing
 /// <see cref="VerificationCode"/> on both screens) and recognise it afterwards.
+/// </para>
+/// <para>
+/// The accepting PC may know more than one key for the connecting PC (its own key, and the key the two were
+/// paired with). It tries each against the connecting PC's confirmation; nothing about the keys goes on the wire.
 /// </para>
 /// </summary>
 public sealed class SecureChannel : IDisposable
@@ -85,7 +110,7 @@ public sealed class SecureChannel : IDisposable
 
     private SecureChannel(
         Stream stream, byte[] sendKey, byte[] receiveKey, Guid remoteId, string remoteName,
-        byte[] remoteIdentityKey, byte[] localIdentityKey, AuthMode mode, bool isInitiator)
+        byte[] remoteIdentityKey, byte[] localIdentityKey, AuthMode mode, bool isInitiator, string? usedKey)
     {
         _stream = stream;
         _sendAead = new AesGcm(sendKey, TagSize);
@@ -96,6 +121,7 @@ public sealed class SecureChannel : IDisposable
         VerificationCode = LocalIdentity.VerificationCode(localIdentityKey, remoteIdentityKey);
         Mode = mode;
         IsInitiator = isInitiator;
+        UsedKey = usedKey;
     }
 
     public Guid RemoteId { get; }
@@ -112,10 +138,18 @@ public sealed class SecureChannel : IDisposable
 
     public bool IsInitiator { get; }
 
+    /// <summary>The security key that authenticated this connection (null in trusted network mode).</summary>
+    internal string? UsedKey { get; }
+
+    /// <summary>Connects with the first secret the policy gives for a PC that isn't known yet (this PC's own key).</summary>
+    public static Task<SecureChannel> ConnectAsync(
+        Stream stream, LocalIdentity local, AuthMode mode, IHandshakePolicy policy, CancellationToken ct) =>
+        ConnectAsync(stream, local, mode, policy.GetSecrets(mode, Guid.Empty).FirstOrDefault(), policy, ct);
+
     public static async Task<SecureChannel> ConnectAsync(
-        Stream stream, LocalIdentity local, AuthMode mode, IHandshakePolicy policy, CancellationToken ct)
+        Stream stream, LocalIdentity local, AuthMode mode, HandshakeSecret? secret, IHandshakePolicy policy, CancellationToken ct)
     {
-        var psk = policy.GetPsk(mode) ?? throw new HandshakeException(
+        var psk = secret?.Psk ?? throw new HandshakeException(
             mode == AuthMode.TrustedNetwork ? HandshakeFailure.TrustedNetworkUnavailable : HandshakeFailure.AuthenticationFailed,
             mode == AuthMode.TrustedNetwork ? "This PC is not on a trusted network." : "No security key is set.");
 
@@ -182,7 +216,7 @@ public sealed class SecureChannel : IDisposable
 
         var keys = DeriveKeys(ecdh, remoteKey, psk, hello, reply);
         var channel = new SecureChannel(stream, keys.ClientToServer, keys.ServerToClient, remoteId, remoteName,
-            remoteIdentity, local.PublicKey, mode, isInitiator: true);
+            remoteIdentity, local.PublicKey, mode, isInitiator: true, secret.Key);
         try
         {
             await channel.SendAsync(Confirmation(local, "client", keys.Transcript), ct).ConfigureAwait(false);
@@ -261,8 +295,8 @@ public sealed class SecureChannel : IDisposable
             throw new HandshakeException(HandshakeFailure.Blocked, $"Blocked PC {remoteName} tried to connect.");
         }
 
-        var psk = mode is AuthMode.SecurityKey or AuthMode.TrustedNetwork ? policy.GetPsk(mode) : null;
-        if (psk is null)
+        var secrets = mode is AuthMode.SecurityKey or AuthMode.TrustedNetwork ? policy.GetSecrets(mode, remoteId) : [];
+        if (secrets.Count == 0)
         {
             var reason = mode == AuthMode.TrustedNetwork ? HandshakeFailure.TrustedNetworkUnavailable : HandshakeFailure.AuthenticationFailed;
             var text = mode == AuthMode.TrustedNetwork
@@ -285,36 +319,62 @@ public sealed class SecureChannel : IDisposable
             .ToArray();
         await WritePlainFrameAsync(stream, reply, ct).ConfigureAwait(false);
 
-        var keys = DeriveKeys(ecdh, remoteKey, psk, hello, reply);
-        var channel = new SecureChannel(stream, keys.ServerToClient, keys.ClientToServer, remoteId, remoteName,
-            remoteIdentity, local.PublicKey, mode, isInitiator: false);
+        // The client's confirmation shows which secret it used: only the right one decrypts it.
+        byte[]? frame;
         try
         {
-            var confirm = await channel.ReceiveAsync(ct).ConfigureAwait(false);
-            if (confirm is null || !HashMatches(confirm, "client", keys.Transcript))
-            {
-                throw AuthFailed(mode);
-            }
-
-            if (!LocalIdentity.VerifyProof(remoteIdentity, "client", keys.Transcript, confirm.AsSpan(ConfirmHashSize)))
-            {
-                throw IdentityInvalid(remoteName);
-            }
-
-            await channel.SendAsync(Confirmation(local, "server", keys.Transcript), ct).ConfigureAwait(false);
+            frame = await ReadSealedFrameAsync(stream, ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is CryptographicException or IOException or InvalidDataException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException)
         {
-            channel.Dispose();
             throw AuthFailed(mode);
         }
-        catch
+
+        if (frame is null)
         {
-            channel.Dispose();
-            throw;
+            throw AuthFailed(mode);
         }
 
-        return channel;
+        foreach (var secret in secrets)
+        {
+            var keys = DeriveKeys(ecdh, remoteKey, secret.Psk, hello, reply);
+            var channel = new SecureChannel(stream, keys.ServerToClient, keys.ClientToServer, remoteId, remoteName,
+                remoteIdentity, local.PublicKey, mode, isInitiator: false, secret.Key);
+            if (!channel.TryOpen(frame, out var confirm))
+            {
+                channel.Dispose();
+                continue;
+            }
+
+            try
+            {
+                if (!HashMatches(confirm, "client", keys.Transcript))
+                {
+                    throw AuthFailed(mode);
+                }
+
+                if (!LocalIdentity.VerifyProof(remoteIdentity, "client", keys.Transcript, confirm.AsSpan(ConfirmHashSize)))
+                {
+                    throw IdentityInvalid(remoteName);
+                }
+
+                await channel.SendAsync(Confirmation(local, "server", keys.Transcript), ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is CryptographicException or IOException or InvalidDataException)
+            {
+                channel.Dispose();
+                throw AuthFailed(mode);
+            }
+            catch
+            {
+                channel.Dispose();
+                throw;
+            }
+
+            return channel;
+        }
+
+        throw AuthFailed(mode);
     }
 
     /// <summary>Encrypts and sends one frame. Safe to call from multiple threads.</summary>
@@ -383,6 +443,46 @@ public sealed class SecureChannel : IDisposable
         BinaryPrimitives.WriteUInt64LittleEndian(_receiveNonce.AsSpan(4), _receiveCounter++);
         _receiveAead.Decrypt(_receiveNonce, frame.AsSpan(0, plain.Length), frame.AsSpan(plain.Length, TagSize), plain);
         return plain;
+    }
+
+    private bool TryOpen(byte[] frame, out byte[] plain)
+    {
+        try
+        {
+            plain = Open(frame);
+            return true;
+        }
+        catch (CryptographicException)
+        {
+            plain = [];
+            return false;
+        }
+    }
+
+    /// <summary>Reads one encrypted frame without decrypting it (the handshake's confirmation, which is small).</summary>
+    private static async Task<byte[]?> ReadSealedFrameAsync(Stream stream, CancellationToken ct)
+    {
+        var header = new byte[4];
+        var read = await stream.ReadAtLeastAsync(header, 4, throwOnEndOfStream: false, ct).ConfigureAwait(false);
+        if (read == 0)
+        {
+            return null;
+        }
+
+        if (read < 4)
+        {
+            throw new EndOfStreamException();
+        }
+
+        var length = BinaryPrimitives.ReadInt32LittleEndian(header);
+        if (length < TagSize || length > MaxHelloSize)
+        {
+            throw new InvalidDataException("Invalid frame length.");
+        }
+
+        var frame = new byte[length];
+        await stream.ReadExactlyAsync(frame, ct).ConfigureAwait(false);
+        return frame;
     }
 
     private static byte[] ReadIdentityKey(PacketReader r)

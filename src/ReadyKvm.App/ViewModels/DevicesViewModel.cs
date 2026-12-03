@@ -447,8 +447,8 @@ public sealed class PeerItemViewModel : ObservableObject
         PairError = null;
         try
         {
-            _host.SetSecurityKey(PairKey);
-            var error = await _host.Peers.ConnectManualAsync($"{_peer.Address}:{_peer.Port}");
+            // Pair with that PC's key without switching this PC to it: other PCs paired with other keys stay paired.
+            var error = await _host.Peers.ConnectManualAsync($"{_peer.Address}:{_peer.Port}", PairKey);
             if (error is null)
             {
                 IsPairing = false;

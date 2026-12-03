@@ -28,7 +28,7 @@ and keyboard can move onto them. See [Linux](#linux).
 | Trusted network | When it's on, PCs on a trusted network that also have it on find each other without a key. Only networks Windows treats as **Private** can be trusted. Ready KVM identifies networks by their Windows network profile. |
 | Approval | A new PC arriving over the trusted network must be approved on each PC once. Both PCs show the same 6-digit code. Approved PCs are listed under *Network & security* and can be removed. |
 | Identity keys | Each PC has its own identity key and proves it on every connection. An approved PC can't be impersonated by a device that copies its name or ID. |
-| Security key | A key shared by all PCs is the default pairing method. It's stored encrypted with Windows DPAPI. |
+| Security key | The default pairing method. Each PC has a key, and *Pair* on *Devices* takes the other PC's key. This PC remembers that key for that PC only, so PCs with different keys can all be paired, and its own key doesn't change. Keys are stored encrypted with Windows DPAPI. |
 | Auto-disable | Each rule triggers *while running* or *while focused*. While paused, Ready KVM removes its input hooks on that PC, which helps with anti-cheat, and the other PCs skip it. |
 | Updates | Twice a day, and from *Settings → Check for updates*, Ready KVM asks GitHub for the latest release. Nothing about you or your PCs is sent. When a newer version exists, *Download and install* fetches the installer from this repository's releases, checks its SHA-256 against the one GitHub publishes, and runs it. |
 | Lock screen | When a PC is locked, your other PCs can still move to it and type on its lock screen, for example to enter your PIN. This needs the small *Ready KVM lock screen helper* service, which the installer adds. |
@@ -56,9 +56,10 @@ The installer runs as your user, so it also works on SteamOS's read-only system.
   (`/etc/udev/rules.d/60-readykvm-uinput.rules`) that lets whoever is using the PC use it. SteamOS already allows it;
 - suggests a clipboard tool if none is installed: `xclip` on X11 and GNOME, `wl-clipboard` on other Wayland desktops.
 
-**Pair.** Every PC must use the same security key. Copy the key from *Network & security* on a Windows PC,
-then run `readykvm key XXXX-XXXX-XXXX-XXXX` on the Linux PC. The PCs find each other. On Windows, drag the
-Linux PC's tile on *Devices* to where it sits on your desk. If you turned on Ubuntu's firewall, allow
+**Pair.** Run `readykvm key` on the Linux PC to see its security key. In Ready KVM on Windows, open
+*Devices*, click *Pair* on the Linux PC and enter that key. Windows remembers the key for that PC only, so
+you can pair several Linux PCs, each with its own key. Then drag the Linux PC's tile to where it sits on
+your desk. If you turned on Ubuntu's firewall, allow
 Ready KVM with `sudo ufw allow 51900/tcp && sudo ufw allow 51901/udp`.
 
 | Command | Purpose |
@@ -168,7 +169,8 @@ installer asset whose name starts with `ReadyKVM-Setup`.
      other and each one asks you to approve the other. Check that both show the same code, then click
      *Allow* on both.
    - **Security key:** on one PC, copy the key from *Network & security*. On the other PCs, click
-     *Pair* next to that PC under *Devices* and enter the key.
+     *Pair* next to that PC under *Devices* and enter the key. Each PC remembers the key it paired
+     with, so PCs whose keys differ can all be paired.
 3. On *Devices*, drag the tiles so they match where the PCs sit on your desk.
 
 ### Command-line options
@@ -207,7 +209,7 @@ src/ReadyKvm.Windows   Windows platform: low-level hooks (WH_MOUSE_LL / WH_KEYBO
 src/ReadyKvm.App       WPF app: Fluent UI, tray icon, clipboard access, overlay windows
 src/ReadyKvm.Linux     the readykvm command: uinput virtual devices, key mapping, XRandR monitors, clipboard tools
 linux/                 Linux installer, systemd user service and package script
-tests/ReadyKvm.Core.Tests  141 unit and loopback integration tests
+tests/ReadyKvm.Core.Tests  146 unit and loopback integration tests
 ```
 
 **Controller model.** Whichever PC has the physical mouse and keyboard you're using is the controller.
@@ -265,8 +267,8 @@ as SYSTEM.
   file transfer, layout and geometry, and the UI was checked by running it. Switching between real
   PCs, the drag & drop handoff and clipboard sync between machines still need testing on two or
   more PCs.
-- **The Linux version is new and hasn't run on a Linux PC yet.** It's built and unit-tested on Windows. See
-  [Linux](#linux) for what it can't do yet.
+- **The Linux version is new.** It has connected and paired on SteamOS and an Ubuntu virtual machine, but
+  is otherwise lightly tested. See [Linux](#linux) for what it can't do yet.
 - With the installer's lock screen helper, a locked PC's lock screen can be used from your other PCs. These
   still can't be operated remotely:
   - UAC (administrator permission) prompts, which are left out on purpose;

@@ -67,6 +67,97 @@ public sealed class PeerManagerTests : IAsyncDisposable
         var pinned = Assert.Single(settingsA.Current.ApprovedPeers);
         Assert.Equal(Convert.ToBase64String(b.Identity.PublicKey), pinned.IdentityKey);
         Assert.Single(settingsB.Current.ApprovedPeers);
+
+        // Both use their own (shared) key, so there is no separate pairing key to remember.
+        Assert.Null(pinned.PairingKey);
+    }
+
+    [Fact]
+    public async Task Pcs_paired_with_their_own_keys_all_stay_paired()
+    {
+        // A Windows PC pairs two Linux PCs, each with the key it shows. Before, pairing the second switched this
+        // PC to the second key and broke the first pairing.
+        var ownKey = SecurityKey.Generate();
+        var deckKey = SecurityKey.Generate();
+        var ubuntuKey = SecurityKey.Generate();
+        var (pc, settingsPc) = Create("PC", ownKey, trusted: false);
+        var (deck, settingsDeck) = Create("Deck", deckKey, trusted: false);
+        var (ubuntu, _) = Create("Ubuntu", ubuntuKey, trusted: false);
+
+        Assert.Null(await pc.ConnectManualAsync($"127.0.0.1:{ubuntu.ListenPort}", ubuntuKey));
+        await BothConnected(pc, ubuntu);
+        Assert.Null(await pc.ConnectManualAsync($"127.0.0.1:{deck.ListenPort}", deckKey));
+        await BothConnected(pc, deck);
+
+        Assert.True(pc.Get(ubuntu.Identity.MachineId)!.IsConnected);
+        Assert.Equal(ownKey, settingsPc.Current.SecurityKey);
+        Assert.Equal(ubuntuKey, settingsPc.Current.ApprovedPeers.Single(a => a.Id == ubuntu.Identity.MachineId).PairingKey);
+        Assert.Equal(deckKey, settingsPc.Current.ApprovedPeers.Single(a => a.Id == deck.Identity.MachineId).PairingKey);
+        Assert.Null(Assert.Single(settingsDeck.Current.ApprovedPeers).PairingKey); // the Deck used its own key
+
+        // Dropped connections come back by themselves with the remembered keys.
+        var before = pc.Get(deck.Identity.MachineId)!.Connection;
+        pc.Disconnect(deck.Identity.MachineId);
+        await WaitUntil(() => pc.Get(deck.Identity.MachineId)!.Connection is { IsClosed: false } c && !ReferenceEquals(c, before));
+
+        // Changing this PC's own key leaves both pairings alone.
+        var ubuntuConnection = pc.Get(ubuntu.Identity.MachineId)!.Connection;
+        var deckConnection = pc.Get(deck.Identity.MachineId)!.Connection;
+        settingsPc.Update(s => s.SecurityKey = SecurityKey.Generate());
+        pc.OnSecurityKeyChanged();
+        await Task.Delay(300);
+        Assert.Same(ubuntuConnection, pc.Get(ubuntu.Identity.MachineId)!.Connection);
+        Assert.Same(deckConnection, pc.Get(deck.Identity.MachineId)!.Connection);
+        Assert.False(ubuntuConnection!.IsClosed);
+    }
+
+    [Fact]
+    public async Task Pc_that_restarts_accepts_the_key_it_was_paired_with()
+    {
+        var ownKey = SecurityKey.Generate();
+        var linuxKey = SecurityKey.Generate();
+        var (pc, _) = Create("PC", ownKey, trusted: false);
+        var (linux, _) = Create("Linux", linuxKey, trusted: false);
+        Assert.Null(await pc.ConnectManualAsync($"127.0.0.1:{linux.ListenPort}", linuxKey));
+        await BothConnected(pc, linux);
+
+        // Restart the PC (new port). The Linux PC, which only knows its own key, connects to it.
+        await pc.DisposeAsync();
+        _managers.Remove(pc);
+        var (pc2, _) = Create("PC", ownKey, trusted: false);
+        Assert.Null(await linux.ConnectManualAsync($"127.0.0.1:{pc2.ListenPort}"));
+        await BothConnected(pc2, linux);
+    }
+
+    [Fact]
+    public async Task Wrong_pairing_key_is_refused_and_changes_nothing()
+    {
+        var ownKey = SecurityKey.Generate();
+        var (a, settingsA) = Create("A", ownKey, trusted: false);
+        var (b, _) = Create("B", SecurityKey.Generate(), trusted: false);
+
+        var error = await a.ConnectManualAsync($"127.0.0.1:{b.ListenPort}", SecurityKey.Generate());
+        Assert.Contains("Security keys do not match", error);
+        Assert.Equal(ownKey, settingsA.Current.SecurityKey);
+        Assert.Empty(settingsA.Current.ApprovedPeers);
+    }
+
+    [Fact]
+    public void Pairing_keys_are_stored_encrypted_and_survive_a_restart()
+    {
+        var directory = Path.Combine(_root, "Store");
+        var store = new SettingsStore(directory);
+        store.Load();
+        var id = Guid.NewGuid();
+        var key = SecurityKey.Generate();
+        store.Update(s => s.ApprovedPeers.Add(new ApprovedPeer { Id = id, Name = "Deck", PairingKey = key }));
+        store.Update(s => s.ShowNotifications = false); // a later change keeps it
+        Assert.Equal(key, store.Current.ApprovedPeers.Single().PairingKey);
+        Assert.DoesNotContain(key, File.ReadAllText(store.FilePath));
+
+        var reloaded = new SettingsStore(directory);
+        reloaded.Load();
+        Assert.Equal(key, reloaded.Current.ApprovedPeers.Single().PairingKey);
     }
 
     [Fact]

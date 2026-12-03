@@ -211,7 +211,7 @@
                                     <TextBlock Text="Enter the security key shown on that PC" FontWeight="SemiBold"
                                                Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
                                     <TextBlock Style="{StaticResource CardDescription}"
-                                               Text="You'll find it under Network &amp; security on the other PC. All your PCs share one key, so this PC switches to the key you enter." />
+                                               Text="On Windows, it's under Network &amp; security. On Linux, run: readykvm key. This PC remembers the key for that PC only, so your other pairings and this PC's own key stay the same." />
                                     <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
                                         <TextBox Width="250" FontFamily="Consolas" CharacterCasing="Upper"
                                                  Text="{Binding PairKey, UpdateSourceTrigger=PropertyChanged}" />

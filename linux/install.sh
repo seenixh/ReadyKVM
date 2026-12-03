@@ -150,9 +150,9 @@ say ""
 "$app_dir/readykvm" status || true
 say ""
 say "Next:"
-say "  1. Every PC must use the same security key. To use the key from Ready KVM on Windows (Network & security), run:"
-say "       readykvm key XXXX-XXXX-XXXX-XXXX"
-say "  2. On Windows, open Ready KVM's Devices page and drag this PC next to the others."
+say "  1. In Ready KVM on Windows, open Devices, click Pair on this PC, and enter its security key"
+say "     (shown above; 'readykvm key' shows it again)."
+say "  2. Drag this PC's tile to where it sits on your desk."
 if has ufw; then
     say "  If you turned on Ubuntu's firewall (sudo ufw status), let Ready KVM through:"
     say "       sudo ufw allow 51900/tcp && sudo ufw allow 51901/udp"

@@ -40,6 +40,9 @@ public sealed class PeerConnection : IAsyncDisposable
 
     public AuthMode Mode => _channel.Mode;
 
+    /// <summary>The security key this connection was made with (null in trusted network mode).</summary>
+    internal string? UsedKey => _channel.UsedKey;
+
     /// <summary>The other PC's proven identity public key.</summary>
     public byte[] RemoteIdentityKey => _channel.RemoteIdentityKey;
 
