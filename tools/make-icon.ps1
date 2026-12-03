@@ -1,62 +1,108 @@
-# Generates src/ReadyKvm.App/Assets/readykvm.ico (multi-size, PNG-compressed entries).
+# Generates src/ReadyKvm.App/Assets/readykvm.ico (multi-size, PNG-compressed entries) and readykvm.png.
+# The design ("gold frames") is src/ReadyKvm.App/Assets/readykvm.svg. This script draws the same shapes on its
+# 64-unit grid, at high resolution, then scales down to each icon size so every edge is smooth.
 # Run with Windows PowerShell 5.1:  powershell -ExecutionPolicy Bypass -File tools\make-icon.ps1
 param([string]$Output = (Join-Path $PSScriptRoot "..\src\ReadyKvm.App\Assets\readykvm.ico"))
 
 Add-Type -AssemblyName System.Drawing
 
-function New-IconBitmap([int]$size) {
-    $bmp = New-Object System.Drawing.Bitmap $size, $size, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+$Gold = [System.Drawing.Color]::FromArgb(255, 0xD4, 0xAF, 0x37)
+$Black = [System.Drawing.Color]::FromArgb(255, 0x14, 0x14, 0x14)
+$MasterSize = 1024
+
+function New-RoundedRect([single]$x, [single]$y, [single]$w, [single]$h, [single]$r) {
+    $p = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $d = 2 * $r
+    $p.AddArc($x, $y, $d, $d, 180, 90)
+    $p.AddArc($x + $w - $d, $y, $d, $d, 270, 90)
+    $p.AddArc($x + $w - $d, $y + $h - $d, $d, $d, 0, 90)
+    $p.AddArc($x, $y + $h - $d, $d, $d, 90, 90)
+    $p.CloseFigure()
+    return $p
+}
+
+function Fill-Shape($g, [System.Drawing.Color]$color, [single]$x, [single]$y, [single]$w, [single]$h, [single]$r = 0) {
+    $brush = New-Object System.Drawing.SolidBrush $color
+    if ($r -gt 0) {
+        $path = New-RoundedRect $x $y $w $h $r
+        $g.FillPath($brush, $path)
+        $path.Dispose()
+    } else {
+        $g.FillRectangle($brush, $x, $y, $w, $h)
+    }
+    $brush.Dispose()
+}
+
+# One monitor: gold frame, black screen and a black power light. (x, y) is the frame's top-left corner.
+function Draw-Monitor($g, [single]$x, [single]$y) {
+    Fill-Shape $g $Gold $x $y 38 27 3.5
+    Fill-Shape $g $Black ($x + 3.5) ($y + 3.5) 31 17 1.5
+    Fill-Shape $g $Black ($x + 28.5) ($y + 22.6) 5 1.8 0.9
+}
+
+# Draws the icon at $MasterSize pixels (64 units = the whole bitmap).
+function New-MasterBitmap {
+    $bmp = New-Object System.Drawing.Bitmap $MasterSize, $MasterSize, ([System.Drawing.Imaging.PixelFormat]::Format32bppPArgb)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
     $g.Clear([System.Drawing.Color]::Transparent)
+    $g.ScaleTransform($MasterSize / 64.0, $MasterSize / 64.0)
+    $g.TranslateTransform(0, 1.5)
 
-    $s = [single]$size
-    $pad = [single]([Math]::Max(0.5, $s * 0.04))
-    $rect = New-Object System.Drawing.RectangleF $pad, $pad, ($s - 2 * $pad), ($s - 2 * $pad)
-    $radius = $s * 0.24
-    $path = New-Object System.Drawing.Drawing2D.GraphicsPath
-    $d = $radius * 2
-    $path.AddArc($rect.X, $rect.Y, $d, $d, 180, 90)
-    $path.AddArc($rect.Right - $d, $rect.Y, $d, $d, 270, 90)
-    $path.AddArc($rect.Right - $d, $rect.Bottom - $d, $d, $d, 0, 90)
-    $path.AddArc($rect.X, $rect.Bottom - $d, $d, $d, 90, 90)
-    $path.CloseFigure()
+    # Stand
+    Fill-Shape $g $Gold 21.5 49 5 5
+    Fill-Shape $g $Gold 15 53.5 18 4 2
 
-    $brush = New-Object System.Drawing.Drawing2D.LinearGradientBrush $rect, ([System.Drawing.Color]::FromArgb(255, 56, 112, 255)), ([System.Drawing.Color]::FromArgb(255, 132, 84, 246)), 45.0
-    $g.FillPath($brush, $path)
+    # Back monitor, kept clear of the area around the front monitor so a gap separates them.
+    $gap = New-RoundedRect 2 19 44 33 6.5
+    $g.SetClip($gap, [System.Drawing.Drawing2D.CombineMode]::Exclude)
+    Draw-Monitor $g 21 7
+    $g.ResetClip()
+    $gap.Dispose()
 
-    # Speed lines
-    $lineWidth = [single]([Math]::Max(1.0, $s * 0.055))
-    $pen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(150, 255, 255, 255)), $lineWidth
-    $pen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
-    $pen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
-    if ($size -ge 24) {
-        $g.DrawLine($pen, $s * 0.17, $s * 0.43, $s * 0.31, $s * 0.43)
-        $g.DrawLine($pen, $s * 0.22, $s * 0.56, $s * 0.33, $s * 0.56)
-    }
-
-    # Pointer arrow
-    $pts = @(
-        (New-Object System.Drawing.PointF ($s * 0.40), ($s * 0.20)),
-        (New-Object System.Drawing.PointF ($s * 0.40), ($s * 0.76)),
-        (New-Object System.Drawing.PointF ($s * 0.525), ($s * 0.635)),
-        (New-Object System.Drawing.PointF ($s * 0.615), ($s * 0.82)),
-        (New-Object System.Drawing.PointF ($s * 0.69), ($s * 0.785)),
-        (New-Object System.Drawing.PointF ($s * 0.60), ($s * 0.60)),
-        (New-Object System.Drawing.PointF ($s * 0.78), ($s * 0.60))
-    )
-    $arrow = New-Object System.Drawing.Drawing2D.GraphicsPath
-    $arrow.AddPolygon([System.Drawing.PointF[]]$pts)
-    $g.FillPath([System.Drawing.Brushes]::White, $arrow)
+    # Front monitor
+    Draw-Monitor $g 5 22
 
     $g.Dispose()
     return $bmp
 }
 
+function Resize-Bitmap([System.Drawing.Bitmap]$src, [int]$size) {
+    $dst = New-Object System.Drawing.Bitmap $size, $size, ([System.Drawing.Imaging.PixelFormat]::Format32bppPArgb)
+    $g = [System.Drawing.Graphics]::FromImage($dst)
+    $g.CompositingMode = [System.Drawing.Drawing2D.CompositingMode]::SourceCopy
+    $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+    $attributes = New-Object System.Drawing.Imaging.ImageAttributes
+    $attributes.SetWrapMode([System.Drawing.Drawing2D.WrapMode]::TileFlipXY)
+    $g.DrawImage($src, (New-Object System.Drawing.Rectangle 0, 0, $size, $size), 0, 0, $src.Width, $src.Height, [System.Drawing.GraphicsUnit]::Pixel, $attributes)
+    $attributes.Dispose()
+    $g.Dispose()
+    return $dst
+}
+
+# Halves the master step by step (each step averages 2x2 pixels), then makes the last step to the exact size.
+function New-IconBitmap([System.Drawing.Bitmap]$master, [int]$size) {
+    $current = $master
+    while ($current.Width / 2 -ge $size) {
+        $next = Resize-Bitmap $current ([int]($current.Width / 2))
+        if ($current -ne $master) { $current.Dispose() }
+        $current = $next
+    }
+    if ($current.Width -ne $size) {
+        $next = Resize-Bitmap $current $size
+        if ($current -ne $master) { $current.Dispose() }
+        $current = $next
+    }
+    if ($current -eq $master) { $current = Resize-Bitmap $master $size }
+    return $current
+}
+
+$master = New-MasterBitmap
 $sizes = 16, 20, 24, 32, 40, 48, 64, 128, 256
 $images = foreach ($size in $sizes) {
-    $bmp = New-IconBitmap $size
+    $bmp = New-IconBitmap $master $size
     $ms = New-Object System.IO.MemoryStream
     $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
     $bmp.Dispose()
@@ -80,7 +126,8 @@ $w.Flush()
 [System.IO.File]::WriteAllBytes((Resolve-Path (Split-Path $Output)).Path + "\" + (Split-Path $Output -Leaf), $out.ToArray())
 
 # Also save a 256px PNG for use inside the app UI.
-$png = New-IconBitmap 256
+$png = New-IconBitmap $master 256
 $png.Save((Join-Path (Split-Path $Output) "readykvm.png"), [System.Drawing.Imaging.ImageFormat]::Png)
 $png.Dispose()
+$master.Dispose()
 Write-Output "Wrote $Output"
