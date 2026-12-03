@@ -1,0 +1,124 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text;
+using ReadyKvm.Core.Geometry;
+using ReadyKvm.Linux.Clipboard;
+using ReadyKvm.Linux.Display;
+using ReadyKvm.Linux.Input;
+
+namespace ReadyKvm.Core.Tests;
+
+/// <summary>The parts of the Linux version that don't need a Linux PC to test.</summary>
+public class LinuxTests
+{
+    [Theory]
+    [InlineData(0x41, 0x1E, false, 30)]  // A
+    [InlineData(0x0D, 0x1C, false, 28)]  // Enter
+    [InlineData(0x0D, 0x1C, true, 96)]   // keypad Enter
+    [InlineData(0xA2, 0x1D, false, 29)]  // left Ctrl
+    [InlineData(0xA3, 0x1D, true, 97)]   // right Ctrl
+    [InlineData(0xA5, 0x38, true, 100)]  // AltGr
+    [InlineData(0x26, 0x48, true, 103)]  // Up arrow
+    [InlineData(0x68, 0x48, false, 72)]  // keypad 8
+    [InlineData(0x2E, 0x53, true, 111)]  // Delete
+    [InlineData(0x6E, 0x53, false, 83)]  // keypad decimal
+    [InlineData(0x5B, 0x5B, true, 125)]  // Windows key
+    [InlineData(0x13, 0x45, false, 119)] // Pause (Windows gives it Num Lock's scan code)
+    [InlineData(0x90, 0x45, true, 69)]   // Num Lock (reported as extended)
+    [InlineData(0x2C, 0x37, true, 99)]   // Print Screen
+    [InlineData(0x7B, 0x58, false, 88)]  // F12
+    [InlineData(0xE2, 0x56, false, 86)]  // the extra key next to left Shift on ISO keyboards
+    [InlineData(0xAF, 0x30, true, 115)]  // volume up
+    [InlineData(0x41, 0, false, 30)]     // A without a scan code: found from the virtual key
+    [InlineData(0x25, 0, false, 105)]    // Left arrow without a scan code
+    public void Windows_keys_become_Linux_key_codes(int vk, int scan, bool extended, int expected) =>
+        Assert.Equal(expected, KeyMap.ToLinux((ushort)vk, (ushort)scan, extended));
+
+    [Fact]
+    public void Fake_shifts_and_unknown_keys_are_dropped()
+    {
+        Assert.Equal(0, KeyMap.ToLinux(0x10, 0x2A, extended: true)); // E0 2A, sent around some keys
+        Assert.Equal(0, KeyMap.ToLinux(0xFF, 0, extended: false));
+    }
+
+    [Fact]
+    public void Virtual_keyboard_declares_every_key_it_can_send()
+    {
+        var declared = KeyMap.AllKeys().ToHashSet();
+        for (ushort scan = 0; scan < 0x80; scan++)
+        {
+            foreach (var extended in new[] { false, true })
+            {
+                var code = KeyMap.ToLinux(0, scan, extended);
+                Assert.True(code == 0 || declared.Contains(code), $"scan 0x{scan:X2} extended={extended} gives undeclared key {code}");
+            }
+        }
+
+        for (ushort vk = 0; vk < 0x100; vk++)
+        {
+            var code = KeyMap.ToLinux(vk, 0, false);
+            Assert.True(code == 0 || declared.Contains(code), $"virtual key 0x{vk:X2} gives undeclared key {code}");
+        }
+
+        Assert.All(declared, code => Assert.InRange(code, (ushort)1, Ev.KEY_MAX_USED));
+    }
+
+    [Fact]
+    public void Kernel_structures_match_the_kernel()
+    {
+        Assert.Equal(92, Unsafe.SizeOf<UinputSetup>());
+        Assert.Equal(24, Unsafe.SizeOf<InputAbsInfo>());
+        Assert.Equal(28, Unsafe.SizeOf<UinputAbsSetup>());
+        Assert.Equal(24, Unsafe.SizeOf<InputEvent>());
+        Assert.Equal(56, Marshal.SizeOf<XRRMonitorInfo>());
+    }
+
+    [Fact]
+    public void Pointer_positions_cover_the_whole_desktop()
+    {
+        var desktop = ScreenRect.FromSize(-1920, 0, 3840, 1080);
+        Assert.Equal((0, 0), LinuxInputInjector.ToAbsolute(desktop, -1920, 0));
+        Assert.Equal((LinuxInputInjector.AbsMax, LinuxInputInjector.AbsMax), LinuxInputInjector.ToAbsolute(desktop, 1919, 1079));
+        Assert.Equal((LinuxInputInjector.AbsMax, 0), LinuxInputInjector.ToAbsolute(desktop, 5000, -10));
+        Assert.InRange(LinuxInputInjector.ToAbsolute(desktop, 0, 540).X, 32760, 32780);
+    }
+
+    [Fact]
+    public void Screen_sizes_are_read()
+    {
+        Assert.Equal([ScreenRect.FromSize(0, 0, 1920, 1080)], LinuxDisplays.Parse("1920x1080")!);
+        Assert.Equal(
+            [ScreenRect.FromSize(0, 0, 2560, 1440), ScreenRect.FromSize(2560, 0, 1920, 1080)],
+            LinuxDisplays.Parse("2560x1440 1920x1080")!);
+        Assert.Equal(
+            [ScreenRect.FromSize(1920, 0, 1280, 800), ScreenRect.FromSize(0, 140, 1920, 1080)],
+            LinuxDisplays.Parse("1280x800+1920+0, 1920x1080+0+140")!);
+        Assert.Null(LinuxDisplays.Parse("big"));
+        Assert.Null(LinuxDisplays.Parse("10x10"));
+        Assert.Null(LinuxDisplays.Parse("1920x1080+5"));
+    }
+
+    [Fact]
+    public void Copied_files_survive_the_clipboard()
+    {
+        string[] files = ["/home/deck/My Photos/beach #1.png", "/tmp/naïve.txt"];
+        var list = LinuxClipboard.ToUriList(files);
+        Assert.StartsWith("file:///home/deck/My%20Photos/beach%20%231.png\r\n", list, StringComparison.Ordinal);
+        Assert.Equal(files, LinuxClipboard.ParseUriList(Encoding.UTF8.GetBytes(list)));
+    }
+
+    [Fact]
+    public void Copied_files_use_the_file_managers_format()
+    {
+        Assert.Equal(("x-special/gnome-copied-files", "copy\nfile:///tmp/a%20b\nfile:///tmp/c"), LinuxClipboard.FileList(["/tmp/a b", "/tmp/c"], kde: false));
+        Assert.Equal(("text/uri-list", "file:///tmp/a%20b\r\nfile:///tmp/c\r\n"), LinuxClipboard.FileList(["/tmp/a b", "/tmp/c"], kde: true));
+        Assert.Equal(["/tmp/a b", "/tmp/c"], LinuxClipboard.ParseUriList(Encoding.UTF8.GetBytes(LinuxClipboard.FileList(["/tmp/a b", "/tmp/c"], kde: false).Data)));
+    }
+
+    [Fact]
+    public void File_lists_from_file_managers_are_read()
+    {
+        var data = Encoding.UTF8.GetBytes("copy\nfile:///home/me/a%20b.txt\r\n# comment\nfile://localhost/tmp/c\nfile://otherpc/d\nhttps://example.com/\n");
+        Assert.Equal(["/home/me/a b.txt", "/tmp/c"], LinuxClipboard.ParseUriList(data));
+    }
+}

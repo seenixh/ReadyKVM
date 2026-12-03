@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace ReadyKvm.Core.Native;
+namespace ReadyKvm.Windows.Native;
 
 /// <summary>Win32 declarations used for input hooks, input injection and display enumeration.</summary>
 internal static class Win32

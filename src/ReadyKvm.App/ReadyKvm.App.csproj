@@ -11,7 +11,7 @@
     <RootNamespace>ReadyKvm.App</RootNamespace>
     <ApplicationIcon>Assets\readykvm.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.4.2</Version>
+    <Version>0.5.0</Version>
     <!-- Program.Main picks the role (app, service, lock-screen helper) before WPF starts. -->
     <StartupObject>ReadyKvm.App.Program</StartupObject>
     <Product>Ready KVM</Product>
@@ -44,6 +44,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\ReadyKvm.Core\ReadyKvm.Core.csproj" />
+    <ProjectReference Include="..\ReadyKvm.Windows\ReadyKvm.Windows.csproj" />
   </ItemGroup>
 
 </Project>

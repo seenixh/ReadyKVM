@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using ReadyKvm.Core.Diagnostics;
-using ReadyKvm.Core.Native;
 using ReadyKvm.Core.Settings;
 
 namespace ReadyKvm.Core.AutoDisable;
@@ -17,13 +16,16 @@ public sealed class AppWatcher : IDisposable
     private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(1500);
 
     private readonly Func<AppSettings> _settings;
+    private readonly Func<string?> _foregroundExe;
     private Timer? _timer;
     private string? _activeRule;
     private int _ticking;
 
-    public AppWatcher(Func<AppSettings> settings)
+    /// <param name="foregroundExe">File name of the app in the foreground (from the platform), or null if unknown.</param>
+    public AppWatcher(Func<AppSettings> settings, Func<string?> foregroundExe)
     {
         _settings = settings;
+        _foregroundExe = foregroundExe;
     }
 
     /// <summary>Display name of the rule currently pausing sharing, or null.</summary>
@@ -131,7 +133,7 @@ public sealed class AppWatcher : IDisposable
             {
                 var needsRunning = settings.DisableRules.Any(r => r.Enabled && r.Trigger == DisableTrigger.WhileRunning);
                 var running = needsRunning ? RunningExeNames() : (IReadOnlySet<string>)new HashSet<string>();
-                match = Evaluate(settings.DisableRules, running, ForegroundExeName());
+                match = Evaluate(settings.DisableRules, running, _foregroundExe());
             }
 
             if (match != _activeRule)
@@ -170,25 +172,5 @@ public sealed class AppWatcher : IDisposable
         }
 
         return names;
-    }
-
-    private static string? ForegroundExeName()
-    {
-        try
-        {
-            var window = Win32.GetForegroundWindow();
-            if (window == IntPtr.Zero)
-            {
-                return null;
-            }
-
-            Win32.GetWindowThreadProcessId(window, out var pid);
-            using var process = Process.GetProcessById((int)pid);
-            return process.ProcessName + ".exe";
-        }
-        catch
-        {
-            return null;
-        }
     }
 }

@@ -1,0 +1,163 @@
+#!/bin/sh
+# Installs Ready KVM for you (no system files except one permission rule, if needed):
+#   - the "readykvm" command, in ~/.local/bin
+#   - a background service that starts Ready KVM whenever you log in to the desktop
+# Run it as yourself, not with sudo:   sh install.sh
+# Remove Ready KVM again with:          sh install.sh --uninstall
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd)
+app_dir="${XDG_DATA_HOME:-$HOME/.local/share}/readykvm"
+bin_dir="$HOME/.local/bin"
+unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+unit=readykvm.service
+rule_file=/etc/udev/rules.d/60-readykvm-uinput.rules
+module_file=/etc/modules-load.d/readykvm-uinput.conf
+rule='KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"'
+
+say() { printf '%s\n' "$*"; }
+has() { command -v "$1" >/dev/null 2>&1; }
+user_systemd() { has systemctl && systemctl --user show-environment >/dev/null 2>&1; }
+
+if [ "$(id -u)" -eq 0 ]; then
+    say "Please run this as yourself, not as root or with sudo:  sh install.sh"
+    say "(It asks for your password if it needs to change a system setting.)"
+    exit 1
+fi
+
+# ---- uninstall ---------------------------------------------------------------------------------------------
+if [ "${1:-}" = "--uninstall" ]; then
+    if user_systemd; then
+        systemctl --user disable --now "$unit" >/dev/null 2>&1 || true
+    fi
+    rm -f "$unit_dir/$unit" "$bin_dir/readykvm"
+    rm -rf "$app_dir"
+    if user_systemd; then
+        systemctl --user daemon-reload || true
+    fi
+    say "Ready KVM is removed."
+    say "Your settings are still in ${XDG_CONFIG_HOME:-$HOME/.config}/readykvm (delete that folder to remove them too)."
+    if [ -e "$rule_file" ]; then
+        say "To also remove the virtual input permission:  sudo rm $rule_file $module_file"
+    fi
+    exit 0
+fi
+
+case "$(uname -m)" in
+    x86_64 | amd64) ;;
+    *)
+        say "This build of Ready KVM is for 64-bit Intel and AMD PCs (x86_64), but this PC is $(uname -m)."
+        exit 1
+        ;;
+esac
+
+if [ ! -f "$here/readykvm" ]; then
+    say "The readykvm program isn't next to this script. Unpack the whole download and run install.sh from there."
+    exit 1
+fi
+
+# ---- program -----------------------------------------------------------------------------------------------
+say "Installing Ready KVM..."
+if user_systemd; then
+    systemctl --user stop "$unit" >/dev/null 2>&1 || true
+fi
+mkdir -p "$app_dir" "$bin_dir" "$unit_dir"
+cp "$here/readykvm" "$app_dir/readykvm.new"
+chmod 755 "$app_dir/readykvm.new"
+mv -f "$app_dir/readykvm.new" "$app_dir/readykvm"
+ln -sf "$app_dir/readykvm" "$bin_dir/readykvm"
+
+# ---- permission for the virtual mouse and keyboard ---------------------------------------------------------
+# Other PCs' input arrives through /dev/uinput. Many systems (including SteamOS, through Steam) already let the
+# logged-in user use it; otherwise a udev rule grants it to whoever is using this PC's screen.
+if [ ! -w /dev/uinput ]; then
+    say ""
+    say "Ready KVM needs permission to add a virtual mouse and keyboard, so other PCs can control this one."
+    rule_added=false
+    if has sudo; then
+        say "Adding that permission now. Enter your password if asked."
+        if printf '%s\n' "$rule" | sudo tee "$rule_file" >/dev/null; then
+            rule_added=true
+            printf 'uinput\n' | sudo tee "$module_file" >/dev/null || true
+            sudo modprobe uinput 2>/dev/null || true
+            sudo udevadm control --reload-rules 2>/dev/null || true
+            sudo udevadm trigger --action=change --subsystem-match=misc --sysname-match=uinput 2>/dev/null || true
+            sleep 1
+        fi
+    fi
+
+    if [ -w /dev/uinput ]; then
+        say "Permission added."
+    elif [ "$rule_added" = true ]; then
+        say "Permission added. Log out and back in (or restart this PC) for it to take effect."
+    else
+        say "Couldn't add it. If this PC has no password yet (as on a Steam Deck), set one with 'passwd',"
+        say "then run this installer again. Or add this line to $rule_file yourself:"
+        say "  $rule"
+    fi
+fi
+
+# ---- clipboard tools ---------------------------------------------------------------------------------------
+if ! has xclip && ! has xsel && ! has wl-copy; then
+    os_id=$(. /etc/os-release 2>/dev/null && printf '%s' "${ID:-}")
+    case "${XDG_CURRENT_DESKTOP:-}" in
+        *GNOME* | *gnome*) want=xclip ;;
+        *) if [ -n "${WAYLAND_DISPLAY:-}" ]; then want=wl-clipboard; else want=xclip; fi ;;
+    esac
+    install_cmd=""
+    if [ "$os_id" != steamos ]; then
+        if has apt-get; then install_cmd="sudo apt install $want"
+        elif has pacman; then install_cmd="sudo pacman -S $want"
+        elif has dnf; then install_cmd="sudo dnf install $want"
+        elif has zypper; then install_cmd="sudo zypper install $want"
+        fi
+    fi
+    say ""
+    case "${XDG_CURRENT_DESKTOP:-}" in
+        *KDE*) say "Copied text will be shared through KDE's clipboard. For pictures and files too, install $want${install_cmd:+:  $install_cmd}" ;;
+        *) say "To share the clipboard with your other PCs, install $want${install_cmd:+:  $install_cmd}" ;;
+    esac
+fi
+
+# ---- background service ------------------------------------------------------------------------------------
+started=false
+if user_systemd; then
+    sed "s|@BIN@|$app_dir/readykvm|g" "$here/readykvm.service" >"$unit_dir/$unit"
+    # Make sure the service can reach this desktop session (most desktops share this with services already).
+    for name in DISPLAY WAYLAND_DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE; do
+        eval "value=\${$name:-}"
+        if [ -n "$value" ]; then
+            systemctl --user import-environment "$name" 2>/dev/null || true
+        fi
+    done
+    systemctl --user daemon-reload
+    systemctl --user enable "$unit" >/dev/null 2>&1 || true
+    systemctl --user restart "$unit" || true
+    sleep 2
+    if systemctl --user is-active --quiet "$unit"; then
+        started=true
+    fi
+fi
+
+say ""
+if [ "$started" = true ]; then
+    say "Ready KVM is installed and running. It starts by itself whenever you log in."
+else
+    say "Ready KVM is installed, but couldn't start in the background. Run 'readykvm' in a terminal to use it,"
+    say "and 'journalctl --user -u readykvm' to see why the service didn't start."
+fi
+say ""
+"$app_dir/readykvm" status || true
+say ""
+say "Next:"
+say "  1. Every PC must use the same security key. To use the key from Ready KVM on Windows (Network & security), run:"
+say "       readykvm key XXXX-XXXX-XXXX-XXXX"
+say "  2. On Windows, open Ready KVM's Devices page and drag this PC next to the others."
+if has ufw; then
+    say "  If you turned on Ubuntu's firewall (sudo ufw status), let Ready KVM through:"
+    say "       sudo ufw allow 51900/tcp && sudo ufw allow 51901/udp"
+fi
+case ":$PATH:" in
+    *":$bin_dir:"*) ;;
+    *) say "  ($bin_dir isn't on your PATH until you log in again; until then use $bin_dir/readykvm)" ;;
+esac

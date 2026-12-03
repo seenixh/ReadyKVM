@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using System.IO.Pipes;
 using System.Security.AccessControl;
 using System.Security.Principal;
-using ReadyKvm.Core.LockScreen;
+using ReadyKvm.Windows.LockScreen;
 using ReadyKvm.Core.Protocol;
 
 namespace ReadyKvm.Core.Tests;

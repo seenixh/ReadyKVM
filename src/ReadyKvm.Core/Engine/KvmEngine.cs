@@ -2,7 +2,7 @@ using ReadyKvm.Core.Diagnostics;
 using ReadyKvm.Core.Geometry;
 using ReadyKvm.Core.Input;
 using ReadyKvm.Core.Layout;
-using ReadyKvm.Core.Native;
+using ReadyKvm.Core.Platform;
 using ReadyKvm.Core.Net;
 using ReadyKvm.Core.Protocol;
 using ReadyKvm.Core.Settings;
@@ -19,8 +19,8 @@ namespace ReadyKvm.Core.Engine;
 /// when the pointer moves on to the next PC or comes back.
 /// </para>
 /// <para>
-/// As a <b>controlled</b> PC it replays input it receives with SendInput, and hands control back if
-/// someone touches its own mouse or keyboard.
+/// As a <b>controlled</b> PC it replays input it receives (through the platform's injector), and hands
+/// control back if someone touches its own mouse or keyboard.
 /// </para>
 /// <para>
 /// Every key/button press remembers which PC received it, so the matching release always goes to the
@@ -52,8 +52,9 @@ public sealed class KvmEngine : IDisposable
     private readonly Func<MachineLayout> _layout;
     private readonly Func<AppSettings> _settings;
     private readonly string _stagingRoot;
-    private readonly InputInjector _injector = new();
-    private readonly InputHook _hook;
+    private readonly IPlatform _platform;
+    private readonly IInputInjector _injector;
+    private readonly IInputCapture _hook;
     private readonly Dictionary<ushort, Guid> _keyOwner = new();
     private readonly Dictionary<MouseButton, Guid> _buttonOwner = new();
 
@@ -83,7 +84,8 @@ public sealed class KvmEngine : IDisposable
         IUiBridge ui,
         Func<MachineLayout> layout,
         Func<AppSettings> settings,
-        string stagingRoot)
+        string stagingRoot,
+        IPlatform platform)
     {
         _localId = localId;
         _active = localId;
@@ -93,7 +95,9 @@ public sealed class KvmEngine : IDisposable
         _layout = layout;
         _settings = settings;
         _stagingRoot = stagingRoot;
-        _hook = new InputHook(OnMouse, OnKey);
+        _platform = platform;
+        _injector = platform.Injector;
+        _hook = platform.CreateInputCapture(OnMouse, OnKey);
     }
 
     /// <summary>Active machine, controlled-by or paused state changed.</summary>
@@ -169,9 +173,6 @@ public sealed class KvmEngine : IDisposable
         _injector.ReleaseAll();
     }
 
-    /// <summary>Routes input replayed for other PCs through <paramref name="redirect"/> first (the lock-screen helper while locked).</summary>
-    public void UseInputRedirect(Func<byte[], bool>? redirect) => _injector.Redirect = redirect;
-
     public PeerInfoMessage BuildLocalInfo()
     {
         lock (_gate)
@@ -188,7 +189,7 @@ public sealed class KvmEngine : IDisposable
     /// <summary>Re-reads the monitor layout (call on display changes).</summary>
     public void RefreshDisplays()
     {
-        var monitors = DisplayInfo.GetMonitors();
+        var monitors = _platform.GetMonitors();
         bool changed;
         lock (_gate)
         {
@@ -432,7 +433,7 @@ public sealed class KvmEngine : IDisposable
 
     private bool OnMouse(MouseHookEvent e)
     {
-        if (e.ExtraInfo == InputInjector.Signature)
+        if (e.ExtraInfo == InputSignature.Value)
         {
             return false;
         }
@@ -465,12 +466,12 @@ public sealed class KvmEngine : IDisposable
     /// </summary>
     private bool IsDeliberateLocalMouse(MouseHookEvent e)
     {
-        if (e.Message != Win32.WM_MOUSEMOVE)
+        if (e.Message != InputMessages.WM_MOUSEMOVE)
         {
             return true;
         }
 
-        var current = DisplayInfo.GetCursorPosition();
+        var current = _platform.GetCursorPosition();
         var now = Environment.TickCount64;
         if (now - _lastPhysicalMoveTicks > 300)
         {
@@ -484,7 +485,7 @@ public sealed class KvmEngine : IDisposable
 
     private bool OnKey(KeyHookEvent e)
     {
-        if (e.ExtraInfo == InputInjector.Signature)
+        if (e.ExtraInfo == InputSignature.Value)
         {
             return false;
         }
@@ -541,11 +542,11 @@ public sealed class KvmEngine : IDisposable
     {
         switch (e.Message)
         {
-            case Win32.WM_MOUSEMOVE:
+            case InputMessages.WM_MOUSEMOVE:
             {
                 // The hook reports where the pointer *would* go, which can be past the screen edge (Windows
                 // clamps it afterwards). Compare with where it is now to get this event's real movement.
-                var current = DisplayInfo.GetCursorPosition();
+                var current = _platform.GetCursorPosition();
                 int dx = e.X - current.X, dy = e.Y - current.Y;
                 if (CursorGeometry.IsImplausibleDelta(_localMonitors, current, dx, dy))
                 {
@@ -582,8 +583,8 @@ public sealed class KvmEngine : IDisposable
                 return true;
             }
 
-            case Win32.WM_MOUSEWHEEL:
-            case Win32.WM_MOUSEHWHEEL:
+            case InputMessages.WM_MOUSEWHEEL:
+            case InputMessages.WM_MOUSEHWHEEL:
                 return false;
         }
 
@@ -632,11 +633,11 @@ public sealed class KvmEngine : IDisposable
     {
         switch (e.Message)
         {
-            case Win32.WM_MOUSEMOVE:
+            case InputMessages.WM_MOUSEMOVE:
             {
                 // The local pointer is held still (every move is blocked), so the event's offset from the
                 // current position is exactly how far the user moved the mouse.
-                var current = DisplayInfo.GetCursorPosition();
+                var current = _platform.GetCursorPosition();
                 int dx = e.X - current.X, dy = e.Y - current.Y;
                 if ((dx == 0 && dy == 0) || CursorGeometry.IsImplausibleDelta(_localMonitors, current, dx, dy))
                 {
@@ -674,9 +675,9 @@ public sealed class KvmEngine : IDisposable
                 return true;
             }
 
-            case Win32.WM_MOUSEWHEEL:
-            case Win32.WM_MOUSEHWHEEL:
-                _peers.Send(_active, new MouseWheelMessage((short)(e.MouseData >> 16), e.Message == Win32.WM_MOUSEHWHEEL));
+            case InputMessages.WM_MOUSEWHEEL:
+            case InputMessages.WM_MOUSEHWHEEL:
+                _peers.Send(_active, new MouseWheelMessage((short)(e.MouseData >> 16), e.Message == InputMessages.WM_MOUSEHWHEEL));
                 return true;
         }
 
@@ -767,7 +768,7 @@ public sealed class KvmEngine : IDisposable
         if (target == _localId)
         {
             _ui.HideCursorHider();
-            Win32.SetCursorPos(entry.X, entry.Y);
+            _platform.SetCursorPosition(entry);
             _lastLocal = entry;
             RaiseCursorArrived();
         }
@@ -788,7 +789,7 @@ public sealed class KvmEngine : IDisposable
         {
             try
             {
-                files = await _ui.CaptureDraggedFilesAsync(DisplayInfo.GetCursorPosition(), ProbeTimeout).ConfigureAwait(false);
+                files = await _ui.CaptureDraggedFilesAsync(_platform.GetCursorPosition(), ProbeTimeout).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -818,7 +819,7 @@ public sealed class KvmEngine : IDisposable
     private void ParkLocked()
     {
         _pointerHidden = false; // the parked (controller) pointer uses the same hiding window from here on
-        Win32.SetCursorPos(_parkPoint.X, _parkPoint.Y);
+        _platform.SetCursorPosition(_parkPoint);
         _ui.ShowCursorHider(_parkPoint);
     }
 
@@ -853,7 +854,7 @@ public sealed class KvmEngine : IDisposable
         _pointerHidden = false;
         _ui.HideCursorHider();
         var home = InsetFromEdges(_homePoint);
-        Win32.SetCursorPos(home.X, home.Y);
+        _platform.SetCursorPosition(home);
         _lastLocal = home;
         _lastSwitchTicks = Environment.TickCount64;
         Log.Info("Pointer -> this PC");
@@ -1042,7 +1043,7 @@ public sealed class KvmEngine : IDisposable
             }
 
             _pointerHidden = true;
-            _ui.ShowCursorHider(DisplayInfo.GetCursorPosition());
+            _ui.ShowCursorHider(_platform.GetCursorPosition());
         }
     }
 
@@ -1062,7 +1063,7 @@ public sealed class KvmEngine : IDisposable
         IReadOnlyList<string> files = Array.Empty<string>();
         try
         {
-            files = await _ui.CaptureDraggedFilesAsync(DisplayInfo.GetCursorPosition(), ProbeTimeout).ConfigureAwait(false);
+            files = await _ui.CaptureDraggedFilesAsync(_platform.GetCursorPosition(), ProbeTimeout).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -1305,14 +1306,14 @@ public sealed class KvmEngine : IDisposable
 
     private static (MouseButton Button, bool Down)? ToButton(MouseHookEvent e) => e.Message switch
     {
-        Win32.WM_LBUTTONDOWN => (MouseButton.Left, true),
-        Win32.WM_LBUTTONUP => (MouseButton.Left, false),
-        Win32.WM_RBUTTONDOWN => (MouseButton.Right, true),
-        Win32.WM_RBUTTONUP => (MouseButton.Right, false),
-        Win32.WM_MBUTTONDOWN => (MouseButton.Middle, true),
-        Win32.WM_MBUTTONUP => (MouseButton.Middle, false),
-        Win32.WM_XBUTTONDOWN => ((e.MouseData >> 16) == 1 ? MouseButton.X1 : MouseButton.X2, true),
-        Win32.WM_XBUTTONUP => ((e.MouseData >> 16) == 1 ? MouseButton.X1 : MouseButton.X2, false),
+        InputMessages.WM_LBUTTONDOWN => (MouseButton.Left, true),
+        InputMessages.WM_LBUTTONUP => (MouseButton.Left, false),
+        InputMessages.WM_RBUTTONDOWN => (MouseButton.Right, true),
+        InputMessages.WM_RBUTTONUP => (MouseButton.Right, false),
+        InputMessages.WM_MBUTTONDOWN => (MouseButton.Middle, true),
+        InputMessages.WM_MBUTTONUP => (MouseButton.Middle, false),
+        InputMessages.WM_XBUTTONDOWN => ((e.MouseData >> 16) == 1 ? MouseButton.X1 : MouseButton.X2, true),
+        InputMessages.WM_XBUTTONUP => ((e.MouseData >> 16) == 1 ? MouseButton.X1 : MouseButton.X2, false),
         _ => null,
     };
 

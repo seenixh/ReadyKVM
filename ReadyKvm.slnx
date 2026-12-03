@@ -2,6 +2,8 @@
   <Folder Name="/src/">
     <Project Path="src/ReadyKvm.App/ReadyKvm.App.csproj" />
     <Project Path="src/ReadyKvm.Core/ReadyKvm.Core.csproj" />
+    <Project Path="src/ReadyKvm.Linux/ReadyKvm.Linux.csproj" />
+    <Project Path="src/ReadyKvm.Windows/ReadyKvm.Windows.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/ReadyKvm.Core.Tests/ReadyKvm.Core.Tests.csproj" />

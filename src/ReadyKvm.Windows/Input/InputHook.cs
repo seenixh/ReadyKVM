@@ -1,20 +1,16 @@
 using ReadyKvm.Core.Diagnostics;
-using ReadyKvm.Core.Native;
+using ReadyKvm.Core.Input;
+using ReadyKvm.Core.Platform;
+using ReadyKvm.Windows.Native;
 
-namespace ReadyKvm.Core.Input;
-
-/// <summary>Raw mouse event delivered from the low-level hook.</summary>
-public readonly record struct MouseHookEvent(int Message, int X, int Y, uint MouseData, bool Injected, IntPtr ExtraInfo);
-
-/// <summary>Raw keyboard event delivered from the low-level hook.</summary>
-public readonly record struct KeyHookEvent(int Message, ushort VirtualKey, ushort ScanCode, bool Extended, bool Up, bool Injected, IntPtr ExtraInfo);
+namespace ReadyKvm.Windows.Input;
 
 /// <summary>
 /// Installs WH_MOUSE_LL / WH_KEYBOARD_LL hooks on a dedicated thread with its own message loop.
 /// Handlers return true to swallow an event (it is then forwarded to another PC instead).
 /// Handlers must be fast: Windows silently removes hooks that take too long.
 /// </summary>
-public sealed class InputHook : IDisposable
+public sealed class InputHook : IInputCapture, IDisposable
 {
     private readonly Func<MouseHookEvent, bool> _onMouse;
     private readonly Func<KeyHookEvent, bool> _onKey;

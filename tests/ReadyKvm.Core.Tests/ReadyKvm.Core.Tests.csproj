@@ -20,6 +20,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\ReadyKvm.Core\ReadyKvm.Core.csproj" />
+    <ProjectReference Include="..\..\src\ReadyKvm.Windows\ReadyKvm.Windows.csproj" />
+    <ProjectReference Include="..\..\src\ReadyKvm.Linux\ReadyKvm.Linux.csproj" />
   </ItemGroup>
 
 </Project>

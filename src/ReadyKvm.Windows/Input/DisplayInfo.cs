@@ -1,8 +1,8 @@
 using System.Runtime.InteropServices;
 using ReadyKvm.Core.Geometry;
-using ReadyKvm.Core.Native;
+using ReadyKvm.Windows.Native;
 
-namespace ReadyKvm.Core.Input;
+namespace ReadyKvm.Windows.Input;
 
 /// <summary>Reads this PC's monitor layout in physical pixels (the process is per-monitor DPI aware).</summary>
 public static class DisplayInfo

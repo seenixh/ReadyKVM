@@ -2,6 +2,7 @@ using ReadyKvm.Core.AutoDisable;
 using ReadyKvm.Core.Security;
 using ReadyKvm.Core.Settings;
 using ReadyKvm.Core.Trust;
+using ReadyKvm.Windows.Trust;
 using Xunit.Abstractions;
 
 namespace ReadyKvm.Core.Tests;

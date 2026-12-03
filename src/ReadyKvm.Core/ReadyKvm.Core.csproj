@@ -1,17 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <!-- Everything that is the same on every system. OS-specific parts sit behind Platform/IPlatform.cs. -->
   <PropertyGroup>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>ReadyKvm.Core</RootNamespace>
-    <Version>0.4.2</Version>
+    <Version>0.5.0</Version>
   </PropertyGroup>
-
-  <ItemGroup>
-    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
-  </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="ReadyKvm.Core.Tests" />

@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.ServiceProcess;
 using ReadyKvm.Core.Diagnostics;
-using ReadyKvm.Core.LockScreen;
+using ReadyKvm.Windows.LockScreen;
 
 namespace ReadyKvm.App.Services;
 

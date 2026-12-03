@@ -5,10 +5,10 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using ReadyKvm.Core.Diagnostics;
-using ReadyKvm.Core.Input;
+using ReadyKvm.Windows.Input;
 using ReadyKvm.Core.Protocol;
 
-namespace ReadyKvm.Core.LockScreen;
+namespace ReadyKvm.Windows.LockScreen;
 
 /// <summary>
 /// The lock-screen helper ("ReadyKVM.exe --secure-agent"). The Ready KVM service starts it as SYSTEM in the

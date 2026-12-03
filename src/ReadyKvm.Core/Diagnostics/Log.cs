@@ -17,6 +17,9 @@ public static class Log
 
     public static string? FilePath => _path;
 
+    /// <summary>Also receives every line (e.g. to show it in a terminal). Must be fast and must not throw.</summary>
+    public static Action<string>? Echo { get; set; }
+
     public static void Initialize(string directory, string fileName = "readykvm.log")
     {
         Directory.CreateDirectory(directory);
@@ -62,6 +65,7 @@ public static class Log
     {
         var line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} [{level}] {message}";
         System.Diagnostics.Debug.WriteLine(line);
+        Echo?.Invoke(line);
         if (_path is not null)
         {
             Pending.TryAdd(line);

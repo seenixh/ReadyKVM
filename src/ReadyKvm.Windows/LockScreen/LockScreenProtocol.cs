@@ -1,7 +1,7 @@
 using System.Buffers.Binary;
 using ReadyKvm.Core.Protocol;
 
-namespace ReadyKvm.Core.LockScreen;
+namespace ReadyKvm.Windows.LockScreen;
 
 /// <summary>
 /// Messages from the Ready KVM app (running as the signed-in user) to the lock-screen helper (running as

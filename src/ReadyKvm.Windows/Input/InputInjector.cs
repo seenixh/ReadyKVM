@@ -1,17 +1,19 @@
 using System.Runtime.InteropServices;
-using ReadyKvm.Core.Native;
+using ReadyKvm.Core.Input;
+using ReadyKvm.Core.Platform;
 using ReadyKvm.Core.Protocol;
+using ReadyKvm.Windows.Native;
 
-namespace ReadyKvm.Core.Input;
+namespace ReadyKvm.Windows.Input;
 
 /// <summary>
 /// Replays mouse and keyboard input with SendInput. Every injected event is tagged with
 /// <see cref="Signature"/> so our own hook can recognise and ignore it. Keys and buttons that are
 /// pressed through the injector are tracked so they can always be released (no stuck keys).
 /// </summary>
-public sealed class InputInjector
+public sealed class InputInjector : IInputInjector
 {
-    public static readonly IntPtr Signature = new(0x474C4944); // "GLID"
+    public static readonly IntPtr Signature = InputSignature.Value;
 
     private static readonly int InputSize = Marshal.SizeOf<Win32.INPUT>();
     private readonly object _gate = new();

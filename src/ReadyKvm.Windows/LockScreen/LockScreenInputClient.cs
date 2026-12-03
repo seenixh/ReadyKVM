@@ -4,7 +4,7 @@ using System.Security.Principal;
 using Microsoft.Win32.SafeHandles;
 using ReadyKvm.Core.Diagnostics;
 
-namespace ReadyKvm.Core.LockScreen;
+namespace ReadyKvm.Windows.LockScreen;
 
 /// <summary>
 /// The Ready KVM app's end of the lock-screen channel. While the PC is locked (<see cref="Enabled"/>), input from

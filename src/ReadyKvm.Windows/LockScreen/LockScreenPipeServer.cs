@@ -1,7 +1,7 @@
 using System.IO.Pipes;
 using ReadyKvm.Core.Diagnostics;
 
-namespace ReadyKvm.Core.LockScreen;
+namespace ReadyKvm.Windows.LockScreen;
 
 /// <summary>
 /// The lock-screen helper's end of the channel: accepts one verified client at a time and replays its input

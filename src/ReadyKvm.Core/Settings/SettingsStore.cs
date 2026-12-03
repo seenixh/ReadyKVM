@@ -1,26 +1,33 @@
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using ReadyKvm.Core.Diagnostics;
+using ReadyKvm.Core.Platform;
 using ReadyKvm.Core.Security;
 
 namespace ReadyKvm.Core.Settings;
 
 /// <summary>
 /// Loads and saves <see cref="AppSettings"/> as JSON. Updates are copy-on-write so any thread can read
-/// <see cref="Current"/> without locking.
+/// <see cref="Current"/> without locking. The security key and identity key are stored through the
+/// platform's <see cref="ISecretProtector"/> (DPAPI on Windows).
 /// </summary>
 public sealed class SettingsStore
 {
-    // Keeps the app's original name: settings encrypted by earlier versions must still decrypt.
-    private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("Glide.SecurityKey.v1");
     private readonly object _gate = new();
+    private readonly ISecretProtector _secrets;
     private AppSettings _current = new();
 
-    public SettingsStore(string directory)
+    public SettingsStore(string directory, ISecretProtector secrets)
     {
         DirectoryPath = directory;
         FilePath = Path.Combine(directory, "settings.json");
+        _secrets = secrets;
+    }
+
+    /// <summary>For tests: secrets are stored unencrypted.</summary>
+    internal SettingsStore(string directory)
+        : this(directory, new FilePermissionSecretProtector())
+    {
     }
 
     public string DirectoryPath { get; }
@@ -113,24 +120,7 @@ public sealed class SettingsStore
         }
     }
 
-    private static string Protect(byte[] value) =>
-        Convert.ToBase64String(ProtectedData.Protect(value, Entropy, DataProtectionScope.CurrentUser));
+    private string Protect(byte[] value) => _secrets.Protect(value);
 
-    private static byte[]? Unprotect(string? value)
-    {
-        if (string.IsNullOrEmpty(value))
-        {
-            return null;
-        }
-
-        try
-        {
-            return ProtectedData.Unprotect(Convert.FromBase64String(value), Entropy, DataProtectionScope.CurrentUser);
-        }
-        catch (Exception ex) when (ex is CryptographicException or FormatException)
-        {
-            Log.Warn("A stored key could not be decrypted (different Windows user?); a new one was generated");
-            return null;
-        }
-    }
+    private byte[]? Unprotect(string? value) => string.IsNullOrEmpty(value) ? null : _secrets.Unprotect(value);
 }

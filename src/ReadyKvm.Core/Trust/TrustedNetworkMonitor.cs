@@ -21,11 +21,11 @@ public sealed class TrustedNetworkMonitor : IDisposable
     private bool _lastActive;
     private string _lastSignature = string.Empty;
 
-    /// <param name="source">Where the current networks come from (Windows by default; replaceable for tests).</param>
-    public TrustedNetworkMonitor(SettingsStore settings, Func<IReadOnlyList<NetworkDescriptor>>? source = null)
+    /// <param name="source">Where the current networks come from (the platform; replaceable for tests).</param>
+    public TrustedNetworkMonitor(SettingsStore settings, Func<IReadOnlyList<NetworkDescriptor>> source)
     {
         _settings = settings;
-        _source = source ?? NetworkIdentity.GetConnectedNetworks;
+        _source = source;
     }
 
     public IReadOnlyList<NetworkDescriptor> CurrentNetworks => Volatile.Read(ref _current);

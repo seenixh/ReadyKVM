@@ -4,7 +4,7 @@ using System.Windows;
 using System.Windows.Threading;
 using ReadyKvm.Core.Diagnostics;
 using ReadyKvm.Core.Engine;
-using ReadyKvm.Core.Input;
+using ReadyKvm.Windows.Input;
 
 namespace ReadyKvm.App.Overlays;
 

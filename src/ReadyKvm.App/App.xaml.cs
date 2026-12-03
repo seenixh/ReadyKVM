@@ -31,7 +31,8 @@ public partial class App : Application
     private bool _toldAboutTray;
     private readonly Dictionary<Guid, ApprovalWindow> _approvalWindows = new();
     private UpdateService? _updates;
-    private ReadyKvm.Core.LockScreen.LockScreenInputClient? _lockScreen;
+    private ReadyKvm.Windows.LockScreen.LockScreenInputClient? _lockScreen;
+    private readonly ReadyKvm.Windows.WindowsPlatform _platform = new();
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -115,7 +116,7 @@ public partial class App : Application
         _clipboard = new WpfClipboard(Dispatcher);
         _clipboard.Attach();
 
-        _host = new ReadyKvmHost(dataDirectory);
+        _host = new ReadyKvmHost(dataDirectory, _platform);
         try
         {
             _host.Start(bridge, _clipboard, enableDiscovery: true, configure: port is null && discoveryPort is null ? null : s =>
@@ -142,9 +143,9 @@ public partial class App : Application
         bridge.Engine = _host.Engine;
 
         // While this PC is locked, input from other PCs goes to the lock-screen helper (installed as a service).
-        _lockScreen = new ReadyKvm.Core.LockScreen.LockScreenInputClient(
-            ReadyKvm.Core.LockScreen.LockScreenProtocol.PipeName(ReadyKvm.Core.LockScreen.SessionInfo.CurrentSessionId));
-        _host.Engine.UseInputRedirect(_lockScreen.TrySend);
+        _lockScreen = new ReadyKvm.Windows.LockScreen.LockScreenInputClient(
+            ReadyKvm.Windows.LockScreen.LockScreenProtocol.PipeName(ReadyKvm.Windows.LockScreen.SessionInfo.CurrentSessionId));
+        _platform.Injector.Redirect = _lockScreen.TrySend;
 
         bridge.NotificationHandler = (title, message, path) => Dispatcher.BeginInvoke(() =>
         {
@@ -229,7 +230,7 @@ public partial class App : Application
         {
             // Check that the pointer really disappears over the hiding window (3 seconds, then exit).
             bridge.NudgeAfterShowingHider = !e.Args.Contains("--no-nudge");
-            bridge.ShowCursorHider(ReadyKvm.Core.Input.DisplayInfo.GetCursorPosition());
+            bridge.ShowCursorHider(ReadyKvm.Windows.Input.DisplayInfo.GetCursorPosition());
             _ = Task.Delay(3000).ContinueWith(_ => Dispatcher.BeginInvoke(() =>
             {
                 bridge.HideCursorHider();

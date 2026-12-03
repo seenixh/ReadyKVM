@@ -4,7 +4,7 @@ using System.Windows.Threading;
 using ReadyKvm.App.Overlays;
 using ReadyKvm.Core.Engine;
 using ReadyKvm.Core.Geometry;
-using ReadyKvm.Core.Input;
+using ReadyKvm.Windows.Input;
 
 namespace ReadyKvm.App.Services;
 

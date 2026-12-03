@@ -5,3 +5,4 @@ publish*/
 *.user
 TestResults/
 installer/Output/
+linux/Output/

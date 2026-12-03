@@ -1,6 +1,6 @@
 using System.ServiceProcess;
 using ReadyKvm.App.Services;
-using ReadyKvm.Core.LockScreen;
+using ReadyKvm.Windows.LockScreen;
 
 namespace ReadyKvm.App;
 

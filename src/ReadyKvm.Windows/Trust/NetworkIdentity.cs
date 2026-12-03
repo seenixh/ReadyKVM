@@ -3,16 +3,10 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using ReadyKvm.Core.Diagnostics;
-using ReadyKvm.Core.Native;
+using ReadyKvm.Core.Trust;
+using ReadyKvm.Windows.Native;
 
-namespace ReadyKvm.Core.Trust;
-
-/// <summary>
-/// A network this PC is connected to. <see cref="Name"/> is the Windows network profile name. Windows gives the
-/// same profile to every connection that reaches the same router, so a wired connection can carry the router's
-/// Wi-Fi name. <see cref="Via"/> says which adapter(s) actually connect to it.
-/// </summary>
-public sealed record NetworkDescriptor(string Id, string Name, string? Via = null, string? Category = null);
+namespace ReadyKvm.Windows.Trust;
 
 /// <summary>
 /// Identifies the networks this PC is connected to using Windows' Network List Manager (the same network

@@ -1,0 +1,13 @@
+[Unit]
+Description=Ready KVM (lets your other PCs use this PC with their mouse and keyboard)
+Documentation=https://github.com/seenixh/ReadyKVM
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+ExecStart="@BIN@" run
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

@@ -13,6 +13,9 @@ Windows 11 (Fluent) interface and three additions:
 - **Clipboard and file sharing.** Copy and paste text, formatted text, images and files between PCs,
   or drag files across the screen edge.
 
+Linux PCs can join too (Ubuntu, Debian, Arch, SteamOS desktop mode and similar): your Windows PCs' mouse
+and keyboard can move onto them. See [Linux](#linux).
+
 ## Features
 
 | Area | What it does |
@@ -30,6 +33,64 @@ Windows 11 (Fluent) interface and three additions:
 | Updates | Twice a day, and from *Settings → Check for updates*, Ready KVM asks GitHub for the latest release. Nothing about you or your PCs is sent. When a newer version exists, *Download and install* fetches the installer from this repository's releases, checks its SHA-256 against the one GitHub publishes, and runs it. |
 | Lock screen | When a PC is locked, your other PCs can still move to it and type on its lock screen, for example to enter your PIN. This needs the small *Ready KVM lock screen helper* service, which the installer adds. |
 | Other | Notification-area icon, start with Windows, notifications, light/dark theme, and blocking specific PCs. |
+
+## Linux
+
+Your Windows PCs can also control Linux PCs: Ubuntu, Debian, Arch, Fedora, SteamOS (desktop mode) and
+similar 64-bit (x86_64) systems, on X11 or Wayland.
+
+**Install.** Download `ReadyKVM-<version>-linux-x64.tar.gz` from the
+[latest release](https://github.com/seenixh/ReadyKVM/releases/latest), then in a terminal:
+
+```sh
+tar -xzf ReadyKVM-*-linux-x64.tar.gz
+cd ReadyKVM-*-linux-x64
+sh install.sh
+```
+
+The installer runs as your user, so it also works on SteamOS's read-only system. It:
+
+- puts the `readykvm` command in `~/.local/bin` (the program is in `~/.local/share/readykvm` and needs no .NET);
+- adds a background service (`systemctl --user`) that starts Ready KVM when you log in to the desktop;
+- asks for your password once if your user can't use `/dev/uinput` yet, and adds a udev rule
+  (`/etc/udev/rules.d/60-readykvm-uinput.rules`) that lets whoever is using the PC use it. SteamOS already allows it;
+- suggests a clipboard tool if none is installed: `xclip` on X11 and GNOME, `wl-clipboard` on other Wayland desktops.
+
+**Pair.** Every PC must use the same security key. Copy the key from *Network & security* on a Windows PC,
+then run `readykvm key XXXX-XXXX-XXXX-XXXX` on the Linux PC. The PCs find each other. On Windows, drag the
+Linux PC's tile on *Devices* to where it sits on your desk. If you turned on Ubuntu's firewall, allow
+Ready KVM with `sudo ufw allow 51900/tcp && sudo ufw allow 51901/udp`.
+
+| Command | Purpose |
+| --- | --- |
+| `readykvm status` | This PC's name, key, address and screen, the PCs it sees, and recent activity. |
+| `readykvm key [KEY \| new]` | Show the security key, use another PC's key, or make a new one. |
+| `readykvm name [NAME \| --reset]` | Show or change the name other PCs see. |
+| `readykvm screen [SIZE \| auto]` | Set the screen layout if the pointer lands in the wrong place, e.g. `readykvm screen 2560x1440+0+0 1920x1080+2560+0`. |
+| `readykvm` | Run in the terminal instead (stop the service first: `systemctl --user stop readykvm`). |
+
+Settings and logs are in `~/.config/readykvm`. Only your user can open that folder, which is what protects
+the security key there (Linux has no DPAPI). The service's messages: `journalctl --user -u readykvm`.
+To remove Ready KVM: `sh install.sh --uninstall`.
+
+**How it works.** Input from other PCs arrives through two virtual devices made with the kernel's `uinput`:
+an absolute pointer (like a virtual machine's tablet mouse, so the pointer lands exactly where the other PC
+says) and a keyboard. The desktop treats them as hardware, so they work on X11 and Wayland and on the lock
+screen. Keys are sent as physical key positions, so the Linux PC applies its own keyboard layout. The
+screen layout comes from the X server (Xwayland on Wayland desktops), else from the kernel.
+
+**What works:** pointer, buttons, scrolling and keys; clipboard text both ways, plus images and copied
+files with `xclip` or `wl-clipboard` (files paste in the file manager); files dragged onto the Linux PC are
+saved to `~/Downloads/Ready KVM`.
+
+**Not yet:**
+
+- A Linux PC can't control other PCs, and using its own mouse doesn't take control back. Move the pointer
+  back from the Windows PC, or press `Ctrl+Alt+Home` there.
+- Pairing uses the security key only; trusted-network pairing isn't available on Linux.
+- No drag & drop from Linux, no settings window, and no update check: to update, run the new version's
+  `install.sh`.
+- Steam Deck Game Mode is untested; use Desktop Mode.
 
 ## Build and run
 
@@ -71,11 +132,22 @@ Without the installer, you can copy a published folder to your other PCs instead
 dotnet publish src/ReadyKvm.App -c Release -r win-x64 --self-contained -o publish
 ```
 
+### Linux package
+
+```powershell
+powershell -ExecutionPolicy Bypass -File linux\build-package.ps1
+```
+
+This publishes a self-contained single-file `readykvm` for linux-x64 and packs it with `install.sh`, the
+service file and a short readme into `linux\Output\ReadyKVM-<version>-linux-x64.tar.gz`, with Linux file
+permissions set. It builds on Windows; no Linux PC is needed.
+
 ### Releasing a new version
 
-1. Raise `<Version>` in `src\ReadyKvm.App\ReadyKvm.App.csproj` and `src\ReadyKvm.Core\ReadyKvm.Core.csproj`.
-2. Build the installer with `installer\build-installer.ps1`.
-3. On GitHub, create a release tagged `vX.Y.Z` (for example `v0.4.0`) and attach `ReadyKVM-Setup-X.Y.Z.exe`.
+1. Raise `<Version>` in the `.csproj` files of `ReadyKvm.App`, `ReadyKvm.Core`, `ReadyKvm.Windows` and `ReadyKvm.Linux`.
+2. Build the installer with `installer\build-installer.ps1` and the Linux package with `linux\build-package.ps1`.
+3. On GitHub, create a release tagged `vX.Y.Z` (for example `v0.4.0`) and attach `ReadyKVM-Setup-X.Y.Z.exe`
+   and `ReadyKVM-X.Y.Z-linux-x64.tar.gz`.
 
 Installed copies find the release on their next update check. The check needs the `v` tag format and an
 installer asset whose name starts with `ReadyKVM-Setup`.
@@ -118,9 +190,9 @@ including pairings, approvals, layout and identity, and replaces Glide's start-w
 ## How it works
 
 ```
-src/ReadyKvm.Core      everything that isn't UI (no WPF dependency)
+src/ReadyKvm.Core      everything shared by Windows and Linux (plain .NET, no OS-specific code)
   Engine/KvmEngine      input switching: edge detection, forwarding, replay, drag & drop handoff
-  Input/                low-level hooks (WH_MOUSE_LL / WH_KEYBOARD_LL), SendInput, monitor info
+  Platform/IPlatform    what each OS provides: input capture and replay, monitors, networks, secret storage
   Geometry/, Layout/    pure logic for pointer movement across monitors and the PC grid
   Net/                  UDP discovery, TCP connections with priority queues, PeerManager
   Security/             handshake and encryption
@@ -128,10 +200,14 @@ src/ReadyKvm.Core      everything that isn't UI (no WPF dependency)
   Transfer/             pull-based file transfer used by clipboard and drag & drop
   Clipboard/            clipboard sync logic
   AutoDisable/          process watcher for the auto-disable list
-  Trust/                current-network identification (Windows Network List Manager)
+  Trust/                trusted-network rules
   ReadyKvmHost.cs          wires everything together
+src/ReadyKvm.Windows   Windows platform: low-level hooks (WH_MOUSE_LL / WH_KEYBOARD_LL), SendInput,
+                       monitors, DPAPI, network profiles (Network List Manager), lock screen helper
 src/ReadyKvm.App       WPF app: Fluent UI, tray icon, clipboard access, overlay windows
-tests/ReadyKvm.Core.Tests  112 unit and loopback integration tests
+src/ReadyKvm.Linux     the readykvm command: uinput virtual devices, key mapping, XRandR monitors, clipboard tools
+linux/                 Linux installer, systemd user service and package script
+tests/ReadyKvm.Core.Tests  141 unit and loopback integration tests
 ```
 
 **Controller model.** Whichever PC has the physical mouse and keyboard you're using is the controller.
@@ -189,6 +265,8 @@ as SYSTEM.
   file transfer, layout and geometry, and the UI was checked by running it. Switching between real
   PCs, the drag & drop handoff and clipboard sync between machines still need testing on two or
   more PCs.
+- **The Linux version is new and hasn't run on a Linux PC yet.** It's built and unit-tested on Windows. See
+  [Linux](#linux) for what it can't do yet.
 - With the installer's lock screen helper, a locked PC's lock screen can be used from your other PCs. These
   still can't be operated remotely:
   - UAC (administrator permission) prompts, which are left out on purpose;

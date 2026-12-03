@@ -4,6 +4,7 @@ using ReadyKvm.Core.Diagnostics;
 using ReadyKvm.Core.Engine;
 using ReadyKvm.Core.Layout;
 using ReadyKvm.Core.Net;
+using ReadyKvm.Core.Platform;
 using ReadyKvm.Core.Protocol;
 using ReadyKvm.Core.Security;
 using ReadyKvm.Core.Settings;
@@ -27,12 +28,15 @@ public sealed class ReadyKvmHost : IAsyncDisposable
     private bool _manuallyPaused;
     private string? _pausedByApp;
 
-    public ReadyKvmHost(string dataDirectory)
+    public ReadyKvmHost(string dataDirectory, IPlatform platform)
     {
         DataDirectory = dataDirectory;
         StagingDirectory = Path.Combine(dataDirectory, "Staging");
-        Settings = new SettingsStore(dataDirectory);
+        Platform = platform;
+        Settings = new SettingsStore(dataDirectory, platform.Secrets);
     }
+
+    public IPlatform Platform { get; }
 
     public string DataDirectory { get; }
 
@@ -100,12 +104,12 @@ public sealed class ReadyKvmHost : IAsyncDisposable
             Settings.Update(s => s.Layout = _layout.ToState());
         }
 
-        Trust = new TrustedNetworkMonitor(Settings);
+        Trust = new TrustedNetworkMonitor(Settings, Platform.GetConnectedNetworks);
         Peers = new PeerManager(Settings, Identity, () => Trust.IsTrustedActive, () => Engine.BuildLocalInfo());
         Files = new FileTransferService(Peers);
-        Engine = new KvmEngine(LocalId, Peers, Files, ui, () => Volatile.Read(ref _layout), () => Settings.Current, StagingDirectory);
+        Engine = new KvmEngine(LocalId, Peers, Files, ui, () => Volatile.Read(ref _layout), () => Settings.Current, StagingDirectory, Platform);
         Clipboard = new ClipboardCoordinator(clipboard, Peers, Files, Settings, () => Engine.IsCursorHere, StagingDirectory);
-        Watcher = new AppWatcher(() => Settings.Current);
+        Watcher = new AppWatcher(() => Settings.Current, Platform.GetForegroundExeName);
 
         Peers.MessageReceived += OnPeerMessage;
         Peers.PeerConnected += OnPeerConnected;

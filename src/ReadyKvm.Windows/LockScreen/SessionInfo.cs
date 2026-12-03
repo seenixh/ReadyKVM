@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 
-namespace ReadyKvm.Core.LockScreen;
+namespace ReadyKvm.Windows.LockScreen;
 
 /// <summary>Windows session facts needed for lock-screen control.</summary>
 public static class SessionInfo
