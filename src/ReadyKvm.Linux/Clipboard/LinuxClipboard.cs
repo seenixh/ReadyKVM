@@ -12,7 +12,7 @@ namespace ReadyKvm.Linux.Clipboard;
 /// Text, images and copied files (as a list of file links) are supported. The clipboard is checked once a
 /// second, and right away when the pointer leaves this PC.
 /// </summary>
-internal sealed class LinuxClipboard : IClipboardPlatform, IDisposable
+internal sealed partial class LinuxClipboard : IClipboardPlatform, IDisposable
 {
     private const string UriList = "text/uri-list";
     private const string GnomeCopiedFiles = "x-special/gnome-copied-files";
@@ -40,6 +40,9 @@ internal sealed class LinuxClipboard : IClipboardPlatform, IDisposable
 
     /// <summary>Which tool is used, or null if none is installed.</summary>
     public string? BackendName => _backend?.Name;
+
+    /// <summary>False with KDE's clipboard service or xsel, which only take text.</summary>
+    public bool CanHoldFiles => _backend?.CanWriteFiles ?? false;
 
     public void Start()
     {
@@ -79,6 +82,13 @@ internal sealed class LinuxClipboard : IClipboardPlatform, IDisposable
         }
 
         var text = await _backend.ReadTextAsync().ConfigureAwait(false);
+
+        // KDE's clipboard service reports copied files as their file:// links.
+        if (_backend.ReportsFilesAsText && FilesFromLinks(text, p => File.Exists(p) || Directory.Exists(p)) is { } copied)
+        {
+            return new ClipboardContent(null, null, null, null, copied);
+        }
+
         byte[]? png = null;
         if (string.IsNullOrEmpty(text) && types.Contains(Png))
         {
@@ -190,6 +200,46 @@ internal sealed class LinuxClipboard : IClipboardPlatform, IDisposable
 
         return files;
     }
+
+    /// <summary>
+    /// The files in clipboard text made only of file:// links, separated by spaces or line breaks, as KDE's
+    /// clipboard service reports copied files ("file:///home/deck/a%20b.png file:///home/deck/c.txt"; older
+    /// versions don't encode the spaces). Null unless every link is a file or folder that exists here, so
+    /// ordinary text is never taken for files.
+    /// </summary>
+    internal static IReadOnlyList<string>? FilesFromLinks(string? text, Func<string, bool> exists)
+    {
+        const string Scheme = "file://";
+        var trimmed = text?.Trim();
+        if (string.IsNullOrEmpty(trimmed) || !trimmed.StartsWith(Scheme, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var files = new List<string>();
+        foreach (var link in LinkSeparator().Split(trimmed))
+        {
+            if (ParseUriList(Encoding.UTF8.GetBytes(link)) is not [var decoded])
+            {
+                return null;
+            }
+
+            // The link as written, in case it wasn't encoded and the name has a "%" in it.
+            var asWritten = link[link.IndexOf('/', Scheme.Length)..];
+            var path = exists(decoded) ? decoded : exists(asWritten) ? asWritten : null;
+            if (path is null)
+            {
+                return null;
+            }
+
+            files.Add(path);
+        }
+
+        return files;
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\s+(?=file://)", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex LinkSeparator();
 
     /// <summary>
     /// Reads the text gdbus prints for a method that returns one string: <c>('text',)</c>, or <c>("it's",)</c> when
@@ -395,6 +445,12 @@ internal sealed class LinuxClipboard : IClipboardPlatform, IDisposable
         /// <summary>Why the last read failed, or null when it worked.</summary>
         string? LastProblem { get; }
 
+        /// <summary>Can put copied files on the clipboard (for pasting in the file manager).</summary>
+        bool CanWriteFiles { get; }
+
+        /// <summary>Reports copied files as text made of file:// links, rather than as a list of files.</summary>
+        bool ReportsFilesAsText { get; }
+
         Task<IReadOnlySet<string>> ListTypesAsync();
 
         Task<string?> ReadTextAsync();
@@ -409,6 +465,10 @@ internal sealed class LinuxClipboard : IClipboardPlatform, IDisposable
         public abstract string Name { get; }
 
         public string? LastProblem { get; private set; }
+
+        public virtual bool CanWriteFiles => true;
+
+        public virtual bool ReportsFilesAsText => false;
 
         public abstract Task<IReadOnlySet<string>> ListTypesAsync();
 
@@ -458,6 +518,8 @@ internal sealed class LinuxClipboard : IClipboardPlatform, IDisposable
     {
         public override string Name => "xsel";
 
+        public override bool CanWriteFiles => false;
+
         // xsel only handles text.
         public override Task<IReadOnlySet<string>> ListTypesAsync() => Task.FromResult<IReadOnlySet<string>>(new HashSet<string>());
 
@@ -493,7 +555,12 @@ internal sealed class LinuxClipboard : IClipboardPlatform, IDisposable
 
     private sealed class KlipperBackend(string gdbus) : ToolBackend(gdbus)
     {
-        public override string Name => "KDE clipboard (text only)";
+        public override string Name => "KDE clipboard (text, and files copied here)";
+
+        // It takes text only, but reports files copied here as their file:// links.
+        public override bool CanWriteFiles => false;
+
+        public override bool ReportsFilesAsText => true;
 
         public override Task<IReadOnlySet<string>> ListTypesAsync() => Task.FromResult<IReadOnlySet<string>>(new HashSet<string>());
 

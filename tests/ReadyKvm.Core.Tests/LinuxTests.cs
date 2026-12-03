@@ -150,6 +150,32 @@ public class LinuxTests
     }
 
     [Fact]
+    public void Files_copied_on_kde_are_recognised_from_their_links()
+    {
+        var existing = new HashSet<string> { "/home/deck/My Pics/a b.png", "/home/deck/c.txt", "/home/deck/Folder", "/tmp/x%41y" };
+        bool Exists(string path) => existing.Contains(path);
+
+        // Plasma 6 encodes the links; older versions leave spaces in them.
+        Assert.Equal(["/home/deck/My Pics/a b.png", "/home/deck/c.txt"],
+            LinuxClipboard.FilesFromLinks("file:///home/deck/My%20Pics/a%20b.png file:///home/deck/c.txt", Exists));
+        Assert.Equal(["/home/deck/My Pics/a b.png", "/home/deck/c.txt"],
+            LinuxClipboard.FilesFromLinks("file:///home/deck/My Pics/a b.png file:///home/deck/c.txt\n", Exists));
+        Assert.Equal(["/home/deck/Folder"], LinuxClipboard.FilesFromLinks("file:///home/deck/Folder", Exists));
+        Assert.Equal(["/tmp/x%41y"], LinuxClipboard.FilesFromLinks("file:///tmp/x%41y", Exists)); // a "%" in the name itself
+    }
+
+    [Theory]
+    [InlineData("hello")]
+    [InlineData("see file:///home/deck/c.txt")]                           // text that mentions a link
+    [InlineData("file:///home/deck/missing.txt")]                         // not a file here
+    [InlineData("file:///home/deck/c.txt file:///home/deck/missing.txt")] // one of them missing
+    [InlineData("file://otherpc/home/deck/c.txt")]                        // another computer
+    [InlineData("https://example.com/c.txt")]
+    [InlineData("")]
+    public void Other_text_is_not_taken_for_copied_files(string text) =>
+        Assert.Null(LinuxClipboard.FilesFromLinks(text, path => path == "/home/deck/c.txt"));
+
+    [Fact]
     public void File_lists_from_file_managers_are_read()
     {
         var data = Encoding.UTF8.GetBytes("copy\nfile:///home/me/a%20b.txt\r\n# comment\nfile://localhost/tmp/c\nfile://otherpc/d\nhttps://example.com/\n");

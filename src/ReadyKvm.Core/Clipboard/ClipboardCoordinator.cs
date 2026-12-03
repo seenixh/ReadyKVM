@@ -44,6 +44,9 @@ public interface IClipboardPlatform
 {
     event Action? Changed;
 
+    /// <summary>False when this PC's clipboard only takes text: files copied elsewhere aren't downloaded then.</summary>
+    bool CanHoldFiles => true;
+
     Task<ClipboardContent?> ReadAsync();
 
     Task WriteAsync(ClipboardContent content);
@@ -125,6 +128,17 @@ public sealed class ClipboardCoordinator
             {
                 if (!s.ShareClipboardFiles || offer.Files.Entries.Count == 0)
                 {
+                    return;
+                }
+
+                if (!_platform.CanHoldFiles)
+                {
+                    Log.Info($"Files copied on {from.Name} can't go on this PC's clipboard, which only takes text. Drag them here instead.");
+                    lock (_gate)
+                    {
+                        _pending = null;
+                    }
+
                     return;
                 }
 
