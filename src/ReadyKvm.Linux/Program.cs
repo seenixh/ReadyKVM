@@ -91,6 +91,26 @@ internal static class Program
             host.Start(new ConsoleBridge(), clipboard);
             clipboard.Start();
 
+            // When the pointer leaves this PC, whatever was just copied here may be pasted on the next PC within a
+            // moment: check the clipboard now rather than at the next once-a-second check.
+            var controlGate = new object();
+            var wasControlled = false;
+            host.Engine.StateChanged += () =>
+            {
+                bool left;
+                lock (controlGate)
+                {
+                    var controlled = host.Engine.ControlledBy != Guid.Empty;
+                    left = wasControlled && !controlled;
+                    wasControlled = controlled;
+                }
+
+                if (left)
+                {
+                    clipboard.CheckNow();
+                }
+            };
+
             var reportGate = new object();
             string? lastReport = null;
             void Report()
@@ -211,7 +231,11 @@ internal static class Program
         Console.WriteLine($"  Address:       {AddressText()} (port {settings.TcpPort})");
         Console.WriteLine($"  Screen:        {string.Join(", ", monitors)} ({source})");
         Console.WriteLine($"  Virtual input: {UinputDevice.CheckAccess() ?? "ready"}");
-        Console.WriteLine($"  Clipboard:     {new LinuxClipboard().BackendName ?? "off (install xclip or wl-clipboard)"}");
+        using (var clipboard = new LinuxClipboard())
+        {
+            Console.WriteLine($"  Clipboard:     {clipboard.DescribeAsync().GetAwaiter().GetResult()}");
+        }
+
         Console.WriteLine($"  Running:       {(running ? "yes" : "no")}{(service is null ? string.Empty : $" (background service: {service})")}");
         Console.WriteLine($"  Settings:      {dataDir}");
 

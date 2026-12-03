@@ -115,6 +115,40 @@ public class LinuxTests
         Assert.Equal(["/tmp/a b", "/tmp/c"], LinuxClipboard.ParseUriList(Encoding.UTF8.GetBytes(LinuxClipboard.FileList(["/tmp/a b", "/tmp/c"], kde: false).Data)));
     }
 
+    [Theory]
+    [InlineData("('hello',)\n", "hello")]                          // gdbus ends with a line break
+    [InlineData("('',)\n", "")]
+    [InlineData("(\"it's\",)\n", "it's")]                          // double quotes when the text has a single quote
+    [InlineData("(\"it's \\\"quoted\\\"\",)\n", "it's \"quoted\"")]
+    [InlineData("('two\\nlines\\ttab',)\n", "two\nlines\ttab")]
+    [InlineData("('C:\\\\new',)\n", "C:\\new")]                    // an escaped backslash, not a line break
+    [InlineData("('esc\\u001b bell\\a',)\n", "esc\u001b bell\a")]
+    [InlineData("('café 😀',)\n", "café 😀")]
+    public void Kde_clipboard_text_is_read_from_gdbus_output(string output, string expected) =>
+        Assert.Equal(expected, LinuxClipboard.ParseGdbusString(output));
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("Error: GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable")]
+    [InlineData("(uint32 5,)\n")]
+    [InlineData("('unterminated,)\n")]
+    public void Unexpected_gdbus_output_is_not_taken_as_text(string output) =>
+        Assert.Null(LinuxClipboard.ParseGdbusString(output));
+
+    [Fact]
+    public void Text_for_the_kde_clipboard_is_passed_on_exactly()
+    {
+        Assert.Equal("\"He said \\\"hi\\\"\\n C:\\\\path\"", LinuxClipboard.ToGVariantString("He said \"hi\"\n C:\\path"));
+        Assert.Equal("\"-v\"", LinuxClipboard.ToGVariantString("-v")); // not taken for a gdbus option
+        Assert.Equal("\"a\\u001bb\"", LinuxClipboard.ToGVariantString("a\u001bb\0"));
+
+        // Whatever is written comes back the same when read (gdbus prints it with the same escapes).
+        foreach (var text in new[] { "plain", "it's", "both ' and \"", "tabs\tand\r\nlines", "back\\slash\\", "ünïcødé 😀", "'quoted'", "" })
+        {
+            Assert.Equal(text, LinuxClipboard.ParseGdbusString("(" + LinuxClipboard.ToGVariantString(text) + ",)\n"));
+        }
+    }
+
     [Fact]
     public void File_lists_from_file_managers_are_read()
     {

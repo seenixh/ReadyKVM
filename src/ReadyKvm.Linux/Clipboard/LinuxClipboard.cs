@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using ReadyKvm.Core.Clipboard;
@@ -7,21 +8,28 @@ namespace ReadyKvm.Linux.Clipboard;
 
 /// <summary>
 /// Shares the clipboard through the usual command-line tools: xclip or xsel (X11, and GNOME on Wayland through
-/// Xwayland), wl-clipboard (other Wayland desktops), or KDE's clipboard manager (text only). Text, images and
-/// copied files (as a list of file links) are supported. The clipboard is checked once a second.
+/// Xwayland), wl-clipboard (other Wayland desktops), or KDE's clipboard service (text only; the one SteamOS has).
+/// Text, images and copied files (as a list of file links) are supported. The clipboard is checked once a
+/// second, and right away when the pointer leaves this PC.
 /// </summary>
 internal sealed class LinuxClipboard : IClipboardPlatform, IDisposable
 {
     private const string UriList = "text/uri-list";
     private const string GnomeCopiedFiles = "x-special/gnome-copied-files";
     private const string Png = "image/png";
+
+    /// <summary>The most text KDE's clipboard service can take: it goes in one command-line argument.</summary>
+    private const int MaxKlipperBytes = 120_000;
+
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(1);
     private static readonly bool IsKde = (Environment.GetEnvironmentVariable("XDG_CURRENT_DESKTOP") ?? string.Empty).Contains("KDE", StringComparison.OrdinalIgnoreCase);
 
     private readonly IBackend? _backend;
     private Timer? _timer;
     private string? _lastSeen;
+    private string? _lastProblem;
     private int _polling;
+    private int _again;
 
     public LinuxClipboard()
     {
@@ -42,7 +50,16 @@ internal sealed class LinuxClipboard : IClipboardPlatform, IDisposable
         }
 
         Log.Info($"Clipboard: using {_backend.Name}");
-        _timer = new Timer(_ => _ = PollAsync(), null, PollInterval, PollInterval);
+        _timer = new Timer(_ => _ = PollAsync(urgent: false), null, PollInterval, PollInterval);
+    }
+
+    /// <summary>Checks for a new copy now (the pointer is leaving this PC, so it may be pasted elsewhere next).</summary>
+    public void CheckNow()
+    {
+        if (_backend is not null)
+        {
+            _ = PollAsync(urgent: true);
+        }
     }
 
     public async Task<ClipboardContent?> ReadAsync()
@@ -96,6 +113,38 @@ internal sealed class LinuxClipboard : IClipboardPlatform, IDisposable
         _lastSeen = await SnapshotAsync().ConfigureAwait(false);
     }
 
+    /// <summary>What the clipboard holds right now, or why it can't be read (for "readykvm status").</summary>
+    public async Task<string> DescribeAsync()
+    {
+        if (_backend is null)
+        {
+            return "off (install xclip or wl-clipboard)";
+        }
+
+        ClipboardContent? content;
+        try
+        {
+            content = await ReadAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            return $"{_backend.Name}, but it can't be read: {ex.Message}";
+        }
+
+        var holds = content switch
+        {
+            { HasFiles: true } => $"{content.Files!.Count} copied file(s)",
+            { Text: { } text } => $"{text.Length} characters of text",
+            { Png: not null } => "an image",
+            _ => null,
+        };
+        return holds is not null
+            ? $"{_backend.Name} (holds {holds})"
+            : _backend.LastProblem is { } problem
+                ? $"{_backend.Name}, but it can't be read: {problem}"
+                : $"{_backend.Name} (empty)";
+    }
+
     public void Dispose() => _timer?.Dispose();
 
     /// <summary>
@@ -142,16 +191,126 @@ internal sealed class LinuxClipboard : IClipboardPlatform, IDisposable
         return files;
     }
 
-    private async Task PollAsync()
+    /// <summary>
+    /// Reads the text gdbus prints for a method that returns one string: <c>('text',)</c>, or <c>("it's",)</c> when
+    /// the text has a single quote, with backslash escapes, and a line break at the end. Null if it isn't that.
+    /// </summary>
+    internal static string? ParseGdbusString(string? output)
+    {
+        var value = output?.TrimEnd();
+        if (value is null || value.Length < 5 || !value.StartsWith('(') || !value.EndsWith(",)", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var quote = value[1];
+        var end = value.Length - 2;
+        if (quote is not ('\'' or '"') || value[end - 1] != quote)
+        {
+            return null;
+        }
+
+        var result = new StringBuilder(end);
+        for (var i = 2; i < end - 1; i++)
+        {
+            var c = value[i];
+            if (c != '\\' || i + 1 >= end - 1)
+            {
+                result.Append(c);
+                continue;
+            }
+
+            c = value[++i];
+            switch (c)
+            {
+                case 'a': result.Append('\a'); break;
+                case 'b': result.Append('\b'); break;
+                case 'f': result.Append('\f'); break;
+                case 'n': result.Append('\n'); break;
+                case 'r': result.Append('\r'); break;
+                case 't': result.Append('\t'); break;
+                case 'v': result.Append('\v'); break;
+                case 'u' or 'U':
+                {
+                    var digits = c == 'u' ? 4 : 8;
+                    if (i + digits < end - 1 && int.TryParse(value.AsSpan(i + 1, digits), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var code)
+                        && code is >= 0 and <= 0x10FFFF and not (>= 0xD800 and <= 0xDFFF))
+                    {
+                        result.Append(char.ConvertFromUtf32(code));
+                        i += digits;
+                    }
+                    else
+                    {
+                        result.Append(c);
+                    }
+
+                    break;
+                }
+
+                default:
+                    result.Append(c); // \\ \' \"
+                    break;
+            }
+        }
+
+        return result.ToString();
+    }
+
+    /// <summary>Text as a GVariant string literal, so gdbus passes it on exactly (quotes, backslashes and all).</summary>
+    internal static string ToGVariantString(string text)
+    {
+        var result = new StringBuilder(text.Length + 2).Append('"');
+        foreach (var c in text)
+        {
+            switch (c)
+            {
+                case '\\': result.Append(@"\\"); break;
+                case '"': result.Append("\\\""); break;
+                case '\n': result.Append(@"\n"); break;
+                case '\r': result.Append(@"\r"); break;
+                case '\t': result.Append(@"\t"); break;
+                case '\0': break; // can't be in a D-Bus string
+                case < ' ' or '\x7f': result.Append(CultureInfo.InvariantCulture, $"\\u{(int)c:x4}"); break;
+                default: result.Append(c); break;
+            }
+        }
+
+        return result.Append('"').ToString();
+    }
+
+    private async Task PollAsync(bool urgent)
     {
         if (Interlocked.Exchange(ref _polling, 1) != 0)
         {
+            if (urgent)
+            {
+                Volatile.Write(ref _again, 1); // the check under way may have started before the copy
+            }
+
             return;
         }
 
         try
         {
+            do
+            {
+                Volatile.Write(ref _again, 0);
+                await CheckAsync().ConfigureAwait(false);
+            }
+            while (Volatile.Read(ref _again) != 0);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _polling, 0);
+        }
+    }
+
+    private async Task CheckAsync()
+    {
+        try
+        {
             var snapshot = await SnapshotAsync().ConfigureAwait(false);
+            ReportProblem(_backend?.LastProblem);
             if (snapshot is null)
             {
                 return;
@@ -166,12 +325,28 @@ internal sealed class LinuxClipboard : IClipboardPlatform, IDisposable
         }
         catch (Exception ex)
         {
-            Log.Warn($"Clipboard check failed: {ex.Message}");
+            ReportProblem(ex.Message);
         }
-        finally
+    }
+
+    /// <summary>Logs when reading the clipboard starts failing, and when it works again (not every second).</summary>
+    private void ReportProblem(string? problem)
+    {
+        if (problem == _lastProblem)
         {
-            Interlocked.Exchange(ref _polling, 0);
+            return;
         }
+
+        if (problem is not null)
+        {
+            Log.Warn($"Clipboard: {_backend?.Name} can't read the clipboard: {problem}");
+        }
+        else if (_lastProblem is not null)
+        {
+            Log.Info($"Clipboard: {_backend?.Name} reads the clipboard again");
+        }
+
+        _lastProblem = problem;
     }
 
     /// <summary>A cheap fingerprint of the clipboard: its formats plus its text.</summary>
@@ -193,22 +368,32 @@ internal sealed class LinuxClipboard : IClipboardPlatform, IDisposable
         var wayland = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY"));
         var x11 = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"));
         var gnome = (Environment.GetEnvironmentVariable("XDG_CURRENT_DESKTOP") ?? string.Empty).Contains("GNOME", StringComparison.OrdinalIgnoreCase);
-        var kde = (Environment.GetEnvironmentVariable("XDG_CURRENT_DESKTOP") ?? string.Empty).Contains("KDE", StringComparison.OrdinalIgnoreCase);
+        var kde = IsKde || Environment.GetEnvironmentVariable("KDE_FULL_SESSION") == "true";
 
         IBackend? Xclip() => x11 && Tools.Find("xclip") is { } path ? new XclipBackend(path) : null;
         IBackend? Xsel() => x11 && Tools.Find("xsel") is { } path ? new XselBackend(path) : null;
         IBackend? WlClipboard() => wayland && Tools.Find("wl-paste") is { } paste && Tools.Find("wl-copy") is { } copy ? new WlClipboardBackend(paste, copy) : null;
         IBackend? Klipper() => kde && Tools.Find("gdbus") is { } path ? new KlipperBackend(path) : null;
 
-        // GNOME doesn't let background apps use the Wayland clipboard, but shares it with X apps.
-        return wayland && !gnome
-            ? WlClipboard() ?? Xclip() ?? Xsel() ?? Klipper()
-            : Xclip() ?? Xsel() ?? WlClipboard() ?? Klipper();
+        return (wayland, gnome, kde) switch
+        {
+            // KDE on Wayland only shares the clipboard with X apps (xclip, xsel) while one has focus; its own
+            // clipboard service always can.
+            (true, false, true) => WlClipboard() ?? Klipper() ?? Xclip() ?? Xsel(),
+            (true, false, false) => WlClipboard() ?? Xclip() ?? Xsel(),
+
+            // X11, and GNOME on Wayland: GNOME doesn't let background apps use the Wayland clipboard, but shares
+            // it with X apps.
+            _ => Xclip() ?? Xsel() ?? WlClipboard() ?? Klipper(),
+        };
     }
 
     private interface IBackend
     {
         string Name { get; }
+
+        /// <summary>Why the last read failed, or null when it worked.</summary>
+        string? LastProblem { get; }
 
         Task<IReadOnlySet<string>> ListTypesAsync();
 
@@ -219,122 +404,127 @@ internal sealed class LinuxClipboard : IClipboardPlatform, IDisposable
         Task WriteAsync(string type, byte[] data);
     }
 
-    private sealed class XclipBackend(string tool) : IBackend
+    private abstract class ToolBackend(string tool) : IBackend
     {
-        public string Name => "xclip";
+        public abstract string Name { get; }
 
-        public async Task<IReadOnlySet<string>> ListTypesAsync() =>
-            Lines(await Read(["-selection", "clipboard", "-o", "-t", "TARGETS"]).ConfigureAwait(false));
+        public string? LastProblem { get; private set; }
 
-        public async Task<string?> ReadTextAsync() =>
-            Text(await Read(["-selection", "clipboard", "-o", "-t", "UTF8_STRING"]).ConfigureAwait(false));
+        public abstract Task<IReadOnlySet<string>> ListTypesAsync();
 
-        public Task<byte[]?> ReadAsync(string type) => Read(["-selection", "clipboard", "-o", "-t", type]);
+        public abstract Task<string?> ReadTextAsync();
 
-        public Task WriteAsync(string type, byte[] data) =>
-            Tools.RunAsync(tool, ["-selection", "clipboard", "-i", "-t", type.Split(';')[0] == "text/plain" ? "UTF8_STRING" : type], data, captureOutput: false);
+        public abstract Task<byte[]?> ReadAsync(string type);
 
-        private async Task<byte[]?> Read(string[] args)
+        public abstract Task WriteAsync(string type, byte[] data);
+
+        protected string Tool => tool;
+
+        /// <summary>Runs the tool to read something. A failure is remembered unless <paramref name="normal"/> says it means "nothing there".</summary>
+        protected async Task<byte[]?> Read(string[] args, Func<ToolResult, bool>? normal = null)
         {
-            var (code, output) = await Tools.RunAsync(tool, args).ConfigureAwait(false);
-            return code == 0 ? output : null;
+            var result = await Tools.RunAsync(tool, args).ConfigureAwait(false);
+            if (result.ExitCode == 0)
+            {
+                LastProblem = null;
+                return result.Output;
+            }
+
+            LastProblem = normal?.Invoke(result) == true ? null : $"{Path.GetFileName(tool)} {result.Problem}";
+            return null;
         }
     }
 
-    private sealed class XselBackend(string tool) : IBackend
+    private sealed class XclipBackend(string tool) : ToolBackend(tool)
     {
-        public string Name => "xsel";
+        public override string Name => "xclip";
+
+        public override async Task<IReadOnlySet<string>> ListTypesAsync() =>
+            Lines(await Read(["-selection", "clipboard", "-o", "-t", "TARGETS"], NothingCopied).ConfigureAwait(false));
+
+        public override async Task<string?> ReadTextAsync() =>
+            Text(await Read(["-selection", "clipboard", "-o", "-t", "UTF8_STRING"], NothingCopied).ConfigureAwait(false));
+
+        public override Task<byte[]?> ReadAsync(string type) => Read(["-selection", "clipboard", "-o", "-t", type], NothingCopied);
+
+        public override Task WriteAsync(string type, byte[] data) =>
+            Tools.RunAsync(Tool, ["-selection", "clipboard", "-i", "-t", type.Split(';')[0] == "text/plain" ? "UTF8_STRING" : type], data, captureOutput: false);
+
+        // "Error: target ... not available": nothing (or no text) is copied.
+        private static bool NothingCopied(ToolResult result) => result.Error?.Contains("not available", StringComparison.OrdinalIgnoreCase) == true;
+    }
+
+    private sealed class XselBackend(string tool) : ToolBackend(tool)
+    {
+        public override string Name => "xsel";
 
         // xsel only handles text.
-        public Task<IReadOnlySet<string>> ListTypesAsync() => Task.FromResult<IReadOnlySet<string>>(new HashSet<string>());
+        public override Task<IReadOnlySet<string>> ListTypesAsync() => Task.FromResult<IReadOnlySet<string>>(new HashSet<string>());
 
-        public async Task<string?> ReadTextAsync()
-        {
-            var (code, output) = await Tools.RunAsync(tool, ["--clipboard", "--output"]).ConfigureAwait(false);
-            return code == 0 ? Text(output) : null;
-        }
+        public override async Task<string?> ReadTextAsync() => Text(await Read(["--clipboard", "--output"]).ConfigureAwait(false));
 
-        public Task<byte[]?> ReadAsync(string type) => Task.FromResult<byte[]?>(null);
+        public override Task<byte[]?> ReadAsync(string type) => Task.FromResult<byte[]?>(null);
 
-        public Task WriteAsync(string type, byte[] data) =>
+        public override Task WriteAsync(string type, byte[] data) =>
             type.StartsWith("text/plain", StringComparison.Ordinal)
-                ? Tools.RunAsync(tool, ["--clipboard", "--input"], data, captureOutput: false)
+                ? Tools.RunAsync(Tool, ["--clipboard", "--input"], data, captureOutput: false)
                 : Task.CompletedTask;
     }
 
-    private sealed class WlClipboardBackend(string paste, string copy) : IBackend
+    private sealed class WlClipboardBackend(string paste, string copy) : ToolBackend(paste)
     {
-        public string Name => "wl-clipboard";
+        public override string Name => "wl-clipboard";
 
-        public async Task<IReadOnlySet<string>> ListTypesAsync()
-        {
-            var (code, output) = await Tools.RunAsync(paste, ["--list-types"]).ConfigureAwait(false);
-            return code == 0 ? Lines(output) : new HashSet<string>();
-        }
+        public override async Task<IReadOnlySet<string>> ListTypesAsync() =>
+            Lines(await Read(["--list-types"], NothingCopied).ConfigureAwait(false));
 
-        public async Task<string?> ReadTextAsync()
-        {
-            var (code, output) = await Tools.RunAsync(paste, ["--no-newline", "--type", "text/plain"]).ConfigureAwait(false);
-            return code == 0 ? Text(output) : null;
-        }
+        public override async Task<string?> ReadTextAsync() =>
+            Text(await Read(["--no-newline", "--type", "text/plain"], NothingCopied).ConfigureAwait(false));
 
-        public async Task<byte[]?> ReadAsync(string type)
-        {
-            var (code, output) = await Tools.RunAsync(paste, ["--no-newline", "--type", type]).ConfigureAwait(false);
-            return code == 0 ? output : null;
-        }
+        public override Task<byte[]?> ReadAsync(string type) => Read(["--no-newline", "--type", type], NothingCopied);
 
-        public Task WriteAsync(string type, byte[] data) =>
+        public override Task WriteAsync(string type, byte[] data) =>
             Tools.RunAsync(copy, ["--type", type], data, captureOutput: false);
+
+        // "Nothing is copied" / "No suitable type of content copied".
+        private static bool NothingCopied(ToolResult result) =>
+            result.Error is { } error && (error.Contains("Nothing is copied", StringComparison.OrdinalIgnoreCase) || error.Contains("No suitable type", StringComparison.OrdinalIgnoreCase));
     }
 
-    private sealed class KlipperBackend(string gdbus) : IBackend
+    private sealed class KlipperBackend(string gdbus) : ToolBackend(gdbus)
     {
-        public string Name => "KDE clipboard (text only)";
+        public override string Name => "KDE clipboard (text only)";
 
-        public Task<IReadOnlySet<string>> ListTypesAsync() => Task.FromResult<IReadOnlySet<string>>(new HashSet<string>());
+        public override Task<IReadOnlySet<string>> ListTypesAsync() => Task.FromResult<IReadOnlySet<string>>(new HashSet<string>());
 
-        public async Task<string?> ReadTextAsync()
+        public override async Task<string?> ReadTextAsync() =>
+            ParseGdbusString(Text(await Read(Call("getClipboardContents")).ConfigureAwait(false)));
+
+        public override Task<byte[]?> ReadAsync(string type) => Task.FromResult<byte[]?>(null);
+
+        public override async Task WriteAsync(string type, byte[] data)
         {
-            var (code, output) = await Tools.RunAsync(gdbus, Call("getClipboardContents")).ConfigureAwait(false);
-            return code == 0 ? UnquoteGVariant(Text(output)) : null;
+            if (!type.StartsWith("text/plain", StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            var literal = ToGVariantString(Encoding.UTF8.GetString(data));
+            if (Encoding.UTF8.GetByteCount(literal) > MaxKlipperBytes)
+            {
+                throw new InvalidOperationException(
+                    $"the text is too long for KDE's clipboard service ({data.Length / 1024} KB). Install wl-clipboard to share long texts.");
+            }
+
+            var result = await Tools.RunAsync(Tool, [.. Call("setClipboardContents"), literal]).ConfigureAwait(false);
+            if (result.ExitCode != 0)
+            {
+                throw new InvalidOperationException($"gdbus {result.Problem}");
+            }
         }
-
-        public Task<byte[]?> ReadAsync(string type) => Task.FromResult<byte[]?>(null);
-
-        public Task WriteAsync(string type, byte[] data) =>
-            type.StartsWith("text/plain", StringComparison.Ordinal)
-                ? Tools.RunAsync(gdbus, [.. Call("setClipboardContents"), Encoding.UTF8.GetString(data)], captureOutput: true)
-                : Task.CompletedTask;
 
         private static string[] Call(string method) =>
             ["call", "--session", "--dest", "org.kde.klipper", "--object-path", "/klipper", "--method", "org.kde.klipper.klipper." + method];
-
-        /// <summary>gdbus prints a string result as ('text',) with escapes.</summary>
-        private static string? UnquoteGVariant(string? value)
-        {
-            if (value is null || !value.StartsWith("('", StringComparison.Ordinal) || !value.EndsWith("',)", StringComparison.Ordinal))
-            {
-                return value;
-            }
-
-            var inner = value[2..^3];
-            var result = new StringBuilder(inner.Length);
-            for (var i = 0; i < inner.Length; i++)
-            {
-                if (inner[i] == '\\' && i + 1 < inner.Length)
-                {
-                    i++;
-                    result.Append(inner[i] switch { 'n' => '\n', 't' => '\t', 'r' => '\r', _ => inner[i] });
-                }
-                else
-                {
-                    result.Append(inner[i]);
-                }
-            }
-
-            return result.ToString();
-        }
     }
 
     private static IReadOnlySet<string> Lines(byte[]? output) =>

@@ -2,6 +2,7 @@ using ReadyKvm.Core.AutoDisable;
 using ReadyKvm.Core.Security;
 using ReadyKvm.Core.Settings;
 using ReadyKvm.Core.Trust;
+using ReadyKvm.Windows;
 using ReadyKvm.Windows.Trust;
 using Xunit.Abstractions;
 
@@ -113,7 +114,8 @@ public class AutoDisableAndTrustTests(ITestOutputHelper output)
         var dir = Path.Combine(Path.GetTempPath(), "readykvm-tests", Guid.NewGuid().ToString("N"));
         try
         {
-            var first = new SettingsStore(dir);
+            // DPAPI as on Windows: the test-only store keeps secrets as plain base64.
+            var first = new SettingsStore(dir, new DpapiSecretProtector());
             first.Load();
             var key = first.Current.SecurityKey;
             first.Update(s => s.DisableRules.Add(new DisableRule { ExeName = "game.exe" }));
@@ -123,7 +125,7 @@ public class AutoDisableAndTrustTests(ITestOutputHelper output)
             Assert.DoesNotContain(Convert.ToBase64String(first.Current.IdentityKey), json);
             Assert.True(LocalIdentity.IsValidKey(first.Current.IdentityKey));
 
-            var second = new SettingsStore(dir);
+            var second = new SettingsStore(dir, new DpapiSecretProtector());
             second.Load();
             Assert.Equal(key, second.Current.SecurityKey);
             Assert.Equal(first.Current.IdentityKey, second.Current.IdentityKey); // same identity after a restart

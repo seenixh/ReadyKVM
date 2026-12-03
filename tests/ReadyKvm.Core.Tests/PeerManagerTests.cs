@@ -146,7 +146,7 @@ public sealed class PeerManagerTests : IAsyncDisposable
     public void Pairing_keys_are_stored_encrypted_and_survive_a_restart()
     {
         var directory = Path.Combine(_root, "Store");
-        var store = new SettingsStore(directory);
+        var store = new SettingsStore(directory, new ReadyKvm.Windows.DpapiSecretProtector());
         store.Load();
         var id = Guid.NewGuid();
         var key = SecurityKey.Generate();
@@ -155,7 +155,7 @@ public sealed class PeerManagerTests : IAsyncDisposable
         Assert.Equal(key, store.Current.ApprovedPeers.Single().PairingKey);
         Assert.DoesNotContain(key, File.ReadAllText(store.FilePath));
 
-        var reloaded = new SettingsStore(directory);
+        var reloaded = new SettingsStore(directory, new ReadyKvm.Windows.DpapiSecretProtector());
         reloaded.Load();
         Assert.Equal(key, reloaded.Current.ApprovedPeers.Single().PairingKey);
     }

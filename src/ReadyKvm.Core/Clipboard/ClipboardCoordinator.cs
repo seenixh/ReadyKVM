@@ -225,6 +225,11 @@ public sealed class ClipboardCoordinator
         }
 
         _peers.Broadcast(new ClipboardDataMessage(timestamp, text, rtf, html, png));
+        var connected = _peers.Peers.Count(p => p.IsConnected);
+        var what = text is not null ? "text" : png is not null ? "an image" : "rich text";
+        Log.Info(connected == 0
+            ? $"Copied {what}, but no other PC is connected to share it with"
+            : $"Copied {what} shared with {connected} other PC{(connected == 1 ? string.Empty : "s")}");
     }
 
     private async Task FetchPendingAsync()

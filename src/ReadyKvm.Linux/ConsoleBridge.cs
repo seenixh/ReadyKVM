@@ -52,6 +52,21 @@ internal sealed class ConsoleBridge : IUiBridge
     }
 }
 
+/// <summary>What a tool returned: exit code, output, and the first line it wrote to its error output.</summary>
+internal readonly record struct ToolResult(int ExitCode, byte[]? Output, string? Error)
+{
+    public void Deconstruct(out int exitCode, out byte[]? output)
+    {
+        exitCode = ExitCode;
+        output = Output;
+    }
+
+    /// <summary>Why it failed, for messages: "exited with code 1: Error: ..." or "didn't answer in time".</summary>
+    public string Problem => ExitCode == -1 && Output is null
+        ? Error ?? "didn't answer in time"
+        : $"exited with code {ExitCode}{(string.IsNullOrEmpty(Error) ? string.Empty : ": " + Error)}";
+}
+
 /// <summary>Finds and runs command-line tools.</summary>
 internal static class Tools
 {
@@ -69,8 +84,11 @@ internal static class Tools
         return null;
     }
 
-    /// <summary>Runs a tool and returns its exit code and output (null output on timeout).</summary>
-    public static async Task<(int ExitCode, byte[]? Output)> RunAsync(string tool, IEnumerable<string> args, byte[]? input = null, TimeSpan? timeout = null, bool captureOutput = true)
+    /// <summary>
+    /// Runs a tool and returns its exit code, output (null on timeout) and the first line of its error output.
+    /// With <paramref name="captureOutput"/> off, neither output is captured.
+    /// </summary>
+    public static async Task<ToolResult> RunAsync(string tool, IEnumerable<string> args, byte[]? input = null, TimeSpan? timeout = null, bool captureOutput = true)
     {
         var start = new ProcessStartInfo(tool)
         {
@@ -78,7 +96,7 @@ internal static class Tools
             RedirectStandardInput = input is not null,
             // A tool that keeps running in the background (xclip, wl-copy) must not hold our pipes open.
             RedirectStandardOutput = captureOutput,
-            RedirectStandardError = false,
+            RedirectStandardError = captureOutput,
         };
         foreach (var arg in args)
         {
@@ -89,6 +107,7 @@ internal static class Tools
         using var cts = new CancellationTokenSource(timeout ?? TimeSpan.FromSeconds(3));
         try
         {
+            var errors = captureOutput ? process.StandardError.ReadToEndAsync(cts.Token) : Task.FromResult(string.Empty);
             if (input is not null)
             {
                 await process.StandardInput.BaseStream.WriteAsync(input, cts.Token).ConfigureAwait(false);
@@ -104,7 +123,8 @@ internal static class Tools
             }
 
             await process.WaitForExitAsync(cts.Token).ConfigureAwait(false);
-            return (process.ExitCode, output);
+            var error = (await errors.ConfigureAwait(false)).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
+            return new ToolResult(process.ExitCode, output, error);
         }
         catch (OperationCanceledException)
         {
@@ -117,7 +137,7 @@ internal static class Tools
                 // Already gone.
             }
 
-            return (-1, null);
+            return new ToolResult(-1, null, "didn't answer in time");
         }
     }
 

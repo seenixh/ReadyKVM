@@ -82,7 +82,10 @@ screen layout comes from the X server (Xwayland on Wayland desktops), else from 
 
 **What works:** pointer, buttons, scrolling and keys; clipboard text both ways, plus images and copied
 files with `xclip` or `wl-clipboard` (files paste in the file manager); files dragged onto the Linux PC are
-saved to `~/Downloads/Ready KVM`.
+saved to `~/Downloads/Ready KVM`. On KDE without those tools, as on SteamOS, text goes through KDE's own
+clipboard. On KDE's Wayland session, images and files need `wl-clipboard`, because KDE doesn't share the
+clipboard with X11 tools like `xclip` in the background. `readykvm status` shows what the clipboard holds,
+or why it can't be read.
 
 **Not yet:**
 
@@ -209,7 +212,7 @@ src/ReadyKvm.Windows   Windows platform: low-level hooks (WH_MOUSE_LL / WH_KEYBO
 src/ReadyKvm.App       WPF app: Fluent UI, tray icon, clipboard access, overlay windows
 src/ReadyKvm.Linux     the readykvm command: uinput virtual devices, key mapping, XRandR monitors, clipboard tools
 linux/                 Linux installer, systemd user service and package script
-tests/ReadyKvm.Core.Tests  146 unit and loopback integration tests
+tests/ReadyKvm.Core.Tests  159 unit and loopback integration tests
 ```
 
 **Controller model.** Whichever PC has the physical mouse and keyboard you're using is the controller.
