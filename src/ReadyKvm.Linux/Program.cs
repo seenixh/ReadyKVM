@@ -1,6 +1,3 @@
-using System.Net.NetworkInformation;
-using System.Net.Sockets;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
@@ -12,21 +9,21 @@ using ReadyKvm.Core.Platform;
 using ReadyKvm.Core.Security;
 using ReadyKvm.Core.Settings;
 using ReadyKvm.Linux.Clipboard;
+using ReadyKvm.Linux.Control;
 using ReadyKvm.Linux.Display;
+using ReadyKvm.Linux.Gui;
 using ReadyKvm.Linux.Input;
+using ReadyKvm.Linux.Updates;
 
 namespace ReadyKvm.Linux;
 
 /// <summary>
 /// The "readykvm" command. With no arguments it runs Ready KVM (normally as a background service started at
-/// login); the other commands show or change its settings.
+/// login); "gui" opens its window, and the other commands show or change its settings.
 /// </summary>
 [SupportedOSPlatform("linux")]
 internal static class Program
 {
-    private const string ServiceName = "readykvm.service";
-    private const UnixFileMode PrivateDirectory = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
-
     private static readonly bool UnderSystemd = Environment.GetEnvironmentVariable("INVOCATION_ID") is not null;
 
     public static async Task<int> Main(string[] args)
@@ -39,17 +36,19 @@ internal static class Program
 
         var command = args.Length > 0 ? args[0].ToLowerInvariant() : "run";
         var rest = args.Skip(1).ToArray();
-        var dataDir = DataDirectory();
+        var dataDir = AppInfo.DataDirectory();
 
         try
         {
             return command switch
             {
                 "run" => await RunAsync(dataDir).ConfigureAwait(false),
+                "gui" or "window" => GuiLauncher.Run(dataDir, rest),
                 "status" => Status(dataDir),
                 "key" => Key(dataDir, rest),
                 "name" => Name(dataDir, rest),
                 "screen" => Screen(dataDir, rest),
+                "update" => await UpdateAsync(dataDir, rest).ConfigureAwait(false),
                 "version" or "--version" or "-v" => PrintVersion(),
                 "help" or "--help" or "-h" => Help(),
                 _ => Unknown(command),
@@ -77,7 +76,7 @@ internal static class Program
 
         Log.Initialize(Path.Combine(dataDir, "logs"));
         Log.Echo = Console.WriteLine;
-        Log.Info($"Ready KVM {Version} for Linux ({RuntimeInformation.OSDescription}, {Environment.GetEnvironmentVariable("XDG_CURRENT_DESKTOP") ?? "unknown desktop"}, {(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY") is null ? "X11" : "Wayland")})");
+        Log.Info($"Ready KVM {AppInfo.Version} for Linux ({RuntimeInformation.OSDescription}, {Environment.GetEnvironmentVariable("XDG_CURRENT_DESKTOP") ?? "unknown desktop"}, {(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY") is null ? "X11" : "Wayland")})");
 
         using var platform = new LinuxPlatform(ScreenFile(dataDir));
         Log.Info($"Screen layout {platform.MonitorSource}: {string.Join(", ", platform.GetMonitors())}");
@@ -86,10 +85,18 @@ internal static class Program
         using var clipboard = new LinuxClipboard();
         var host = new ReadyKvmHost(dataDir, platform);
         var statusFile = Path.Combine(dataDir, "status.txt");
+        using var stopUpdateChecks = new CancellationTokenSource();
         try
         {
-            host.Start(new ConsoleBridge(), clipboard);
+            var ui = new ConsoleBridge(() => host.Settings.Current.ShowNotifications);
+            host.Start(ui, clipboard);
             clipboard.Start();
+
+            // The window ("readykvm gui") shows and changes what the service does through this socket.
+            string? updateAvailable = null;
+            var control = new ServiceControl(host, platform, clipboard, ScreenFile(dataDir), () => Volatile.Read(ref updateAvailable));
+            using var controlServer = StartControlServer(dataDir, control);
+            _ = WatchForUpdatesAsync(host, ui, version => Volatile.Write(ref updateAvailable, version), stopUpdateChecks.Token);
 
             // When the pointer leaves this PC, whatever was just copied here may be pasted on the next PC within a
             // moment: check the clipboard now rather than at the next once-a-second check.
@@ -115,7 +122,7 @@ internal static class Program
             string? lastReport = null;
             void Report()
             {
-                var report = string.Join("\n", host.Peers.Peers.Select(p => $"{p.Name}: {Describe(p)}"));
+                var report = string.Join("\n", host.Peers.Peers.Select(p => $"{p.Name}: {AppInfo.Describe(p)}"));
                 lock (reportGate)
                 {
                     if (report == lastReport)
@@ -157,6 +164,7 @@ internal static class Program
         }
         finally
         {
+            await stopUpdateChecks.CancelAsync().ConfigureAwait(false);
             await host.DisposeAsync().ConfigureAwait(false);
             TryDelete(statusFile);
             Log.Flush(TimeSpan.FromSeconds(2));
@@ -170,7 +178,7 @@ internal static class Program
         var settings = host.Settings.Current;
         var text = new StringBuilder();
         text.AppendLine();
-        text.AppendLine($"Ready KVM {Version} is running on {settings.MachineName}.");
+        text.AppendLine($"Ready KVM {AppInfo.Version} is running on {settings.MachineName}.");
         if (!UnderSystemd)
         {
             // Not in the service's output: that ends up in the system journal.
@@ -203,19 +211,62 @@ internal static class Program
         Console.WriteLine(text.ToString());
     }
 
-    private static string Describe(Peer peer) => peer.State switch
+    private static ControlServer? StartControlServer(string dataDir, ServiceControl control)
     {
-        PeerState.Connected when peer.Suspended => $"connected, paused ({peer.SuspendReason ?? "paused"})",
-        PeerState.Connected => $"connected ({peer.Address})",
-        PeerState.Connecting => "connecting",
-        PeerState.KeyMismatch => "uses a different security key",
-        PeerState.Unreachable => "can't be reached",
-        PeerState.Blocked => "blocked",
-        PeerState.AwaitingYourApproval or PeerState.AwaitingTheirApproval or PeerState.Declined or PeerState.NotApproved =>
-            "wants to pair over a trusted network, which Linux doesn't support yet: use the security key instead",
-        PeerState.IdentityMismatch => "refused: its identity changed since it was paired",
-        _ => "seen on the network",
-    };
+        try
+        {
+            return ControlServer.Start(ControlProtocol.SocketPath(dataDir), control.Handle);
+        }
+        catch (Exception ex) when (ex is System.Net.Sockets.SocketException or IOException or UnauthorizedAccessException)
+        {
+            Log.Warn($"Ready KVM's window won't be able to reach it: {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>Asks GitHub for a newer version a minute after starting and then twice a day, if allowed.</summary>
+    private static async Task WatchForUpdatesAsync(ReadyKvmHost host, ConsoleBridge ui, Action<string?> found, CancellationToken ct)
+    {
+        var updater = new LinuxUpdater();
+        string? announced = null;
+        try
+        {
+            await Task.Delay(TimeSpan.FromMinutes(1), ct).ConfigureAwait(false);
+            while (true)
+            {
+                if (host.Settings.Current.CheckForUpdates)
+                {
+                    try
+                    {
+                        var update = await updater.CheckAsync(ct).ConfigureAwait(false);
+                        var version = update?.InstallerUrl is null ? null : update.Version.ToString(3);
+                        found(version);
+                        if (version is not null && version != announced)
+                        {
+                            announced = version;
+                            Log.Info($"Ready KVM {version} is available ({update!.ReleaseUrl})");
+                            ui.Notify("Ready KVM update", $"Version {version} is available. Open Ready KVM to install it.");
+                        }
+                    }
+                    catch (Exception ex) when (!ct.IsCancellationRequested
+                        && ex is HttpRequestException or OperationCanceledException or JsonException or InvalidDataException)
+                    {
+                        Log.Info($"Couldn't check for updates: {ex.Message}");
+                    }
+                }
+                else
+                {
+                    found(null);
+                }
+
+                await Task.Delay(TimeSpan.FromHours(12), ct).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Stopping.
+        }
+    }
 
     // ---- status ------------------------------------------------------------------------------------------
 
@@ -225,7 +276,7 @@ internal static class Program
         var monitors = LinuxDisplays.Detect(ScreenFile(dataDir), out var source);
         var service = ServiceState();
 
-        Console.WriteLine($"Ready KVM {Version}");
+        Console.WriteLine($"Ready KVM {AppInfo.Version}");
         Console.WriteLine($"  This PC:       {settings.MachineName}");
         Console.WriteLine($"  Security key:  {settings.SecurityKey}");
         Console.WriteLine($"  Address:       {AddressText()} (port {settings.TcpPort})");
@@ -250,7 +301,7 @@ internal static class Program
         {
             Console.WriteLine();
             Console.WriteLine($"Latest from {log}:");
-            foreach (var line in TailLines(log, 12))
+            foreach (var line in AppInfo.TailLines(log, 12))
             {
                 Console.WriteLine("  " + line);
             }
@@ -406,21 +457,6 @@ internal static class Program
         }
     }
 
-    private static string DataDirectory()
-    {
-        // XDG_CONFIG_HOME, or ~/.config.
-        var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.Create), "readykvm");
-        Directory.CreateDirectory(dir, PrivateDirectory);
-
-        // The settings hold the security key, so only this user may read them.
-        if (File.GetUnixFileMode(dir) != PrivateDirectory)
-        {
-            File.SetUnixFileMode(dir, PrivateDirectory);
-        }
-
-        return dir;
-    }
-
     private static string ScreenFile(string dataDir) => Path.Combine(dataDir, "screen.txt");
 
     /// <summary>Holds a lock on the data folder while Ready KVM runs, so only one copy uses it.</summary>
@@ -446,13 +482,13 @@ internal static class Program
             return null;
         }
 
-        var (_, enabled) = Tools.Run(systemctl, "--user", "is-enabled", ServiceName);
+        var (_, enabled) = Tools.Run(systemctl, "--user", "is-enabled", AppInfo.ServiceName);
         if (enabled is not ("enabled" or "disabled" or "static" or "linked"))
         {
             return null;
         }
 
-        var (_, active) = Tools.Run(systemctl, "--user", "is-active", ServiceName);
+        var (_, active) = Tools.Run(systemctl, "--user", "is-active", AppInfo.ServiceName);
         return active.Length > 0 ? active : null;
     }
 
@@ -460,46 +496,11 @@ internal static class Program
     {
         if (Tools.Find("systemctl") is { } systemctl)
         {
-            Tools.Run(systemctl, "--user", verb, ServiceName);
+            Tools.Run(systemctl, "--user", verb, AppInfo.ServiceName);
         }
     }
 
-    private static string AddressText() => string.Join(", ", Addresses()) is { Length: > 0 } text ? text : "no network";
-
-    private static IEnumerable<string> Addresses()
-    {
-        try
-        {
-            return NetworkInterface.GetAllNetworkInterfaces()
-                .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
-                .Where(n => !n.Name.StartsWith("docker", StringComparison.Ordinal) && !n.Name.StartsWith("veth", StringComparison.Ordinal) && !n.Name.StartsWith("br-", StringComparison.Ordinal))
-                .SelectMany(n => n.GetIPProperties().UnicastAddresses)
-                .Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork)
-                .Select(a => a.Address.ToString())
-                .Distinct()
-                .ToList();
-        }
-        catch (NetworkInformationException)
-        {
-            return [];
-        }
-    }
-
-    private static IEnumerable<string> TailLines(string path, int count)
-    {
-        try
-        {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            stream.Seek(Math.Max(0, stream.Length - 16_384), SeekOrigin.Begin);
-            using var reader = new StreamReader(stream);
-            var lines = reader.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries);
-            return lines.Skip(Math.Max(1, lines.Length - count)).ToList();
-        }
-        catch (IOException)
-        {
-            return [];
-        }
-    }
+    private static string AddressText() => string.Join(", ", AppInfo.Addresses()) is { Length: > 0 } text ? text : "no network";
 
     private static string? ReadText(string path)
     {
@@ -537,31 +538,116 @@ internal static class Program
         }
     }
 
-    // ---- version / help ----------------------------------------------------------------------------------
+    // ---- update ------------------------------------------------------------------------------------------
 
-    private static string Version =>
-        typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "?";
+    private static async Task<int> UpdateAsync(string dataDir, string[] args)
+    {
+        var checkOnly = args is ["--check"];
+        if (args.Length > 0 && !checkOnly)
+        {
+            return Unknown("update " + string.Join(' ', args));
+        }
+
+        Log.Initialize(Path.Combine(dataDir, "logs"), "update.log");
+        var updater = new LinuxUpdater();
+        Console.WriteLine($"Ready KVM {AppInfo.Version}: checking for a newer version...");
+        var update = await updater.CheckAsync(CancellationToken.None).ConfigureAwait(false);
+        if (update is null)
+        {
+            Console.WriteLine("This is the latest version.");
+            return 0;
+        }
+
+        var version = update.Version.ToString(3);
+        if (update.InstallerUrl is null)
+        {
+            Console.WriteLine($"Version {version} is out, but it has no Linux download yet.");
+            return 0;
+        }
+
+        if (checkOnly)
+        {
+            Console.WriteLine($"Version {version} is available. 'readykvm update' installs it.");
+            return 0;
+        }
+
+        Console.WriteLine($"Installing version {version} (settings and paired PCs are kept)...");
+        var progress = new ConsoleProgress();
+        try
+        {
+            await updater.InstallAsync(update, progress, CancellationToken.None).ConfigureAwait(false);
+        }
+        finally
+        {
+            progress.Done();
+            Log.Flush(TimeSpan.FromSeconds(2));
+        }
+
+        Console.WriteLine($"Ready KVM is updated to {version}. If its window is open, close and reopen it.");
+        return 0;
+    }
+
+    /// <summary>Shows the updater's progress on one line per step.</summary>
+    private sealed class ConsoleProgress : IProgress<string>
+    {
+        private readonly object _gate = new();
+        private string? _step;
+        private bool _done;
+
+        public void Report(string value)
+        {
+            lock (_gate)
+            {
+                if (_done)
+                {
+                    return;
+                }
+
+                // "Downloading the update… 42%": the same step, so rewrite the line.
+                var step = value.Split('…')[0];
+                Console.Write(step == _step ? "\r  " + value : (_step is null ? "  " : "\n  ") + value);
+                _step = step;
+            }
+        }
+
+        public void Done()
+        {
+            lock (_gate)
+            {
+                if (_step is not null && !_done)
+                {
+                    Console.WriteLine();
+                }
+
+                _done = true;
+            }
+        }
+    }
+
+    // ---- version / help ----------------------------------------------------------------------------------
 
     private static int PrintVersion()
     {
-        Console.WriteLine($"Ready KVM {Version} for Linux");
+        Console.WriteLine($"Ready KVM {AppInfo.Version} for Linux");
         return 0;
     }
 
     private static int Help()
     {
         Console.WriteLine($"""
-            Ready KVM {Version} for Linux: use this PC from your other PCs' mouse and keyboard.
+            Ready KVM {AppInfo.Version} for Linux: use this PC from your other PCs' mouse and keyboard.
 
             Usage: readykvm [command]
 
               (none) or run     Run Ready KVM (the installer starts it in the background when you log in)
+              gui               Open Ready KVM's window (also in your app menu)
               status            Show this PC's name, key, screen, connected PCs and recent activity
               key               Show the security key
               key XXXX-XXXX-…   Use another PC's security key (every PC must use the same one)
               key new           Make a new security key
               name [NAME]       Show or change the name other PCs see (--reset uses the computer's name)
               screen [SIZE]     Show or set the screen layout, if the pointer lands in the wrong place
+              update            Install the latest version (--check only looks for one)
               version           Show the version
 
             Background service: systemctl --user status|restart|stop readykvm

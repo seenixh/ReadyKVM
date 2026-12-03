@@ -1,6 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Ready KVM for Linux: the "readykvm" command. Lets other PCs control this one (uinput virtual mouse and keyboard). -->
+  <!--
+    Ready KVM for Linux: the "readykvm" command. Lets other PCs control this one (uinput virtual mouse and
+    keyboard). "readykvm" runs the background service; "readykvm gui" opens the window (Avalonia).
+  -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
@@ -9,14 +12,26 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>readykvm</AssemblyName>
     <RootNamespace>ReadyKvm.Linux</RootNamespace>
-    <Version>0.5.4</Version>
+    <Version>0.6.0</Version>
     <Product>Ready KVM</Product>
     <!-- Culture data isn't needed, and SteamOS may not have ICU installed. -->
     <InvariantGlobalization>true</InvariantGlobalization>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\ReadyKvm.Core\ReadyKvm.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.1.6" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.1.6" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.6" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.1.6" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AvaloniaResource Include="..\ReadyKvm.App\Assets\readykvm.png" Link="Gui\Assets\readykvm.png" />
   </ItemGroup>
 
   <ItemGroup>

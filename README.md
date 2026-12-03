@@ -51,24 +51,41 @@ sh install.sh
 The installer runs as your user, so it also works on SteamOS's read-only system. It:
 
 - puts the `readykvm` command in `~/.local/bin` (the program is in `~/.local/share/readykvm` and needs no .NET);
+- adds **Ready KVM** to your app menu (it opens the window described below);
 - adds a background service (`systemctl --user`) that starts Ready KVM when you log in to the desktop;
 - asks for your password once if your user can't use `/dev/uinput` yet, and adds a udev rule
   (`/etc/udev/rules.d/60-readykvm-uinput.rules`) that lets whoever is using the PC use it. SteamOS already allows it;
 - suggests `xclip` on X11 and GNOME desktops if no clipboard tool is installed. Other Wayland desktops, such
   as KDE Plasma (SteamOS's too), Sway and Hyprland, need nothing extra.
 
-**Pair.** Run `readykvm key` on the Linux PC to see its security key. In Ready KVM on Windows, open
+**Pair.** Open Ready KVM from the app menu (or run `readykvm key`) to see the Linux PC's security key. In Ready KVM on Windows, open
 *Devices*, click *Pair* on the Linux PC and enter that key. Windows remembers the key for that PC only, so
 you can pair several Linux PCs, each with its own key. Then drag the Linux PC's tile to where it sits on
 your desk. If you turned on Ubuntu's firewall, allow
 Ready KVM with `sudo ufw allow 51900/tcp && sudo ufw allow 51901/udp`.
 
+**The window.** Ready KVM in the app menu (`readykvm gui`) shows what Ready KVM is doing and changes its
+settings, much like the Windows app: *Devices* (this PC's name, address and screen, and the other PCs),
+*Clipboard & files* (what's shared, size limits, where received files go), *Security* (the key, paired and
+blocked PCs) and *Settings* (starting at login, notifications, updates, the screen layout and recent
+activity). It follows the desktop's light or dark mode. The window is only a view: Ready KVM keeps running in
+the background while it's closed, and it talks to the background service over a socket in
+`~/.config/readykvm` that only your user can open.
+
+**Updates.** Ready KVM checks GitHub twice a day (you can turn that off) and shows a notification when a new
+version is out. Install it from *Settings* in the window, or with `readykvm update`. The updater downloads the
+Linux package from this repository's releases, checks it against the SHA-256 checksum GitHub publishes, and
+runs its `install.sh --update`, which replaces the program and restarts the service without asking for a
+password. Settings and paired PCs are kept.
+
 | Command | Purpose |
 | --- | --- |
+| `readykvm gui` | Open the window (the app menu entry does the same). |
 | `readykvm status` | This PC's name, key, address and screen, the PCs it sees, and recent activity. |
 | `readykvm key [KEY \| new]` | Show the security key, use another PC's key, or make a new one. |
 | `readykvm name [NAME \| --reset]` | Show or change the name other PCs see. |
 | `readykvm screen [SIZE \| auto]` | Set the screen layout if the pointer lands in the wrong place, e.g. `readykvm screen 2560x1440+0+0 1920x1080+2560+0`. |
+| `readykvm update [--check]` | Install the latest version (or just check for one). |
 | `readykvm` | Run in the terminal instead (stop the service first: `systemctl --user stop readykvm`). |
 
 Settings and logs are in `~/.config/readykvm`. Only your user can open that folder, which is what protects
@@ -94,8 +111,8 @@ clipboard holds, or why it can't be read.
 - A Linux PC can't control other PCs, and using its own mouse doesn't take control back. Move the pointer
   back from the Windows PC, or press `Ctrl+Alt+Home` there.
 - Pairing uses the security key only; trusted-network pairing isn't available on Linux.
-- No drag & drop from Linux, no settings window, and no update check: to update, run the new version's
-  `install.sh`.
+- No drag & drop from Linux.
+- The window needs an X11 display (Xwayland on Wayland desktops, which they all include).
 - Steam Deck Game Mode is untested; use Desktop Mode.
 
 ## Build and run
@@ -144,8 +161,9 @@ dotnet publish src/ReadyKvm.App -c Release -r win-x64 --self-contained -o publis
 powershell -ExecutionPolicy Bypass -File linux\build-package.ps1
 ```
 
-This publishes a self-contained single-file `readykvm` for linux-x64 and packs it with `install.sh`, the
-service file and a short readme into `linux\Output\ReadyKVM-<version>-linux-x64.tar.gz`, with Linux file
+This publishes a self-contained single-file `readykvm` for linux-x64 and packs it with the two native
+libraries its window draws with (`libSkiaSharp.so`, `libHarfBuzzSharp.so`), `install.sh`, the service file,
+the app menu entry and icons, and a short readme into `linux\Output\ReadyKVM-<version>-linux-x64.tar.gz`, with Linux file
 permissions set. It builds on Windows; no Linux PC is needed.
 
 ### Releasing a new version
@@ -212,9 +230,10 @@ src/ReadyKvm.Core      everything shared by Windows and Linux (plain .NET, no OS
 src/ReadyKvm.Windows   Windows platform: low-level hooks (WH_MOUSE_LL / WH_KEYBOARD_LL), SendInput,
                        monitors, DPAPI, network profiles (Network List Manager), lock screen helper
 src/ReadyKvm.App       WPF app: Fluent UI, tray icon, clipboard access, overlay windows
-src/ReadyKvm.Linux     the readykvm command: uinput virtual devices, key mapping, XRandR monitors, Wayland clipboard
-linux/                 Linux installer, systemd user service and package script
-tests/ReadyKvm.Core.Tests  179 unit and loopback integration tests
+src/ReadyKvm.Linux     the readykvm command: uinput virtual devices, key mapping, XRandR monitors, Wayland clipboard,
+                       the control socket, the updater, and the window (Avalonia, in Gui/)
+linux/                 Linux installer, systemd user service, app menu entry and package script
+tests/ReadyKvm.Core.Tests  202 unit and loopback integration tests (the Linux window's pages are drawn off-screen)
 ```
 
 **Controller model.** Whichever PC has the physical mouse and keyboard you're using is the controller.
@@ -272,9 +291,9 @@ as SYSTEM.
   file transfer, layout and geometry, and the UI was checked by running it. Switching between real
   PCs, the drag & drop handoff and clipboard sync between machines still need testing on two or
   more PCs.
-- **The Linux version is new.** It has connected, paired and shared text and files on SteamOS and an Ubuntu
-  virtual machine, but is otherwise lightly tested. Using the Wayland clipboard directly (0.5.4) is tested
-  against a simulated desktop only so far. See [Linux](#linux) for what it can't do yet.
+- **The Linux version is new.** It has connected, paired and shared text, pictures and files both ways on
+  SteamOS and an Ubuntu virtual machine, but is otherwise lightly tested. Its window and updater (0.6.0) have
+  been tested off-screen on Windows only so far. See [Linux](#linux) for what it can't do yet.
 - With the installer's lock screen helper, a locked PC's lock screen can be used from your other PCs. These
   still can't be operated remotely:
   - UAC (administrator permission) prompts, which are left out on purpose;

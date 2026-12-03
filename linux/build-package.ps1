@@ -24,9 +24,14 @@ dotnet publish $project -c $Configuration -r linux-x64 --self-contained -nologo 
     -o (Join-Path $publish "bin")
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
 
+# The program, and the native libraries its window draws with (kept beside it rather than unpacked at each start).
 Copy-Item (Join-Path $publish "bin\readykvm") $stage
-foreach ($file in "install.sh", "readykvm.service", "README.txt") {
+Get-ChildItem (Join-Path $publish "bin") -Filter *.so | Copy-Item -Destination $stage
+foreach ($file in "install.sh", "readykvm.service", "readykvm.desktop", "README.txt") {
     Copy-Item (Join-Path $PSScriptRoot $file) $stage
+}
+foreach ($icon in "readykvm.png", "readykvm.svg") {
+    Copy-Item (Join-Path $root "src\ReadyKvm.App\Assets\$icon") $stage
 }
 
 $tarball = Join-Path $output "$name.tar.gz"

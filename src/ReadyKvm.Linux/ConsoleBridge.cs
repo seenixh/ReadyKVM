@@ -6,11 +6,11 @@ using ReadyKvm.Core.Geometry;
 namespace ReadyKvm.Linux;
 
 /// <summary>
-/// The engine's desktop services on Linux. There's no window: messages go to the log (and the terminal) and,
-/// when available, a desktop notification. Files dragged here from another PC are saved to the received-files
+/// The engine's desktop services on Linux. The service has no window: messages go to the log (and the terminal)
+/// and, when available and turned on, a desktop notification. Files dragged here from another PC are saved to the received-files
 /// folder when the button is let go (the engine does that when no local drag starts).
 /// </summary>
-internal sealed class ConsoleBridge : IUiBridge
+internal sealed class ConsoleBridge(Func<bool> notificationsOn) : IUiBridge
 {
     private readonly string? _notifySend = Tools.Find("notify-send");
 
@@ -32,7 +32,7 @@ internal sealed class ConsoleBridge : IUiBridge
     public void Notify(string title, string message, string? openPath = null)
     {
         Log.Info($"{title}: {message}");
-        if (_notifySend is null)
+        if (_notifySend is null || !notificationsOn())
         {
             return;
         }

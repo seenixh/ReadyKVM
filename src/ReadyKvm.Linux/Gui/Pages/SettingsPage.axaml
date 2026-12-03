@@ -1,0 +1,138 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:ReadyKvm.Linux.Gui.ViewModels"
+             x:Class="ReadyKvm.Linux.Gui.Pages.SettingsPage"
+             x:DataType="vm:SettingsViewModel">
+  <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="40,30,40,40" MaxWidth="920">
+      <TextBlock Classes="pageTitle" Text="Settings" />
+      <TextBlock Classes="pageSubtitle" Text="How Ready KVM runs on this PC, and keeping it up to date." />
+
+      <!-- general -->
+      <TextBlock Classes="section" Text="General" />
+      <Border Classes="card">
+        <StackPanel>
+          <Grid ColumnDefinitions="Auto,*,Auto">
+            <Border Classes="badge">
+              <Path Classes="icon" Data="{StaticResource IconPower}" />
+            </Border>
+            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+              <TextBlock Classes="cardTitle" Text="Start Ready KVM when you log in" />
+              <TextBlock Classes="cardText" Text="{Binding StartAtLoginDetail}" />
+            </StackPanel>
+            <ToggleSwitch Grid.Column="2" IsChecked="{Binding StartAtLogin}" IsEnabled="{Binding CanStartAtLogin}" />
+          </Grid>
+          <StackPanel IsVisible="{Binding HasStatus}">
+            <Border Classes="divider" />
+            <Grid ColumnDefinitions="*,Auto" Margin="52,0,0,0">
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock Classes="cardTitle" Text="Show notifications" />
+                <TextBlock Classes="cardText" Text="For example when files arrive from another PC, or an update is available." />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" IsChecked="{Binding ShowNotifications}" />
+            </Grid>
+            <Border Classes="divider" />
+            <Grid ColumnDefinitions="*,Auto" Margin="52,0,0,0">
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock Classes="cardTitle" Text="Check for updates automatically" />
+                <TextBlock Classes="cardText" Text="Ready KVM asks GitHub twice a day. Nothing about you or your PCs is sent." />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" IsChecked="{Binding CheckForUpdates}" />
+            </Grid>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <!-- updates -->
+      <TextBlock Classes="section" Text="Updates" />
+      <Border Classes="card">
+        <StackPanel>
+          <Grid ColumnDefinitions="Auto,*,Auto">
+            <Border Classes="badge">
+              <Path Classes="icon" Data="{StaticResource IconDownload}" />
+            </Border>
+            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+              <TextBlock Classes="cardTitle" Text="{Binding VersionText}" />
+              <TextBlock Classes="cardText" Text="{Binding UpdateStatus}" IsVisible="{Binding HasUpdateStatus}" />
+            </StackPanel>
+            <Button Grid.Column="2" Content="Check for updates" Command="{Binding CheckCommand}" Margin="16,0,0,0" />
+          </Grid>
+          <ProgressBar IsIndeterminate="True" IsVisible="{Binding Installing}" Margin="52,12,0,0" />
+
+          <Border Classes="card note" Margin="52,14,0,0" IsVisible="{Binding HasUpdate}">
+            <StackPanel>
+              <TextBlock Classes="cardTitle" Text="{Binding UpdateTitle}" FontWeight="SemiBold" />
+              <TextBlock Classes="cardText" Text="{Binding UpdateNotes}" IsVisible="{Binding HasUpdateNotes}"
+                         Margin="0,6,0,0" />
+              <TextBlock Classes="cardText" Margin="0,8,0,0"
+                         Text="Installing replaces Ready KVM and restarts it. Your settings and paired PCs are kept." />
+              <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,12,0,0">
+                <Button Classes="accent" Content="Install update" Command="{Binding InstallCommand}" />
+                <Button Content="What's new" Command="{Binding ReleaseNotesCommand}" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </Border>
+
+      <!-- screen -->
+      <StackPanel IsVisible="{Binding HasStatus}">
+        <TextBlock Classes="section" Text="Screen" />
+        <Border Classes="card">
+          <Grid ColumnDefinitions="Auto,*">
+            <Border Classes="badge">
+              <Path Classes="icon" Data="{StaticResource IconDevices}" />
+            </Border>
+            <StackPanel Grid.Column="1">
+              <TextBlock Classes="cardTitle" Text="{Binding Screen}" />
+              <TextBlock Classes="cardText"
+                         Text="If the pointer lands in the wrong place, set the screen size as the desktop uses it (after scaling), like 1920x1080. For several monitors, give WIDTHxHEIGHT+LEFT+TOP for each, separated by spaces." />
+              <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,12,0,0">
+                <TextBox Classes="mono" Text="{Binding ScreenText}" Width="300" PlaceholderText="1920x1080" />
+                <Button Content="Set" Command="{Binding SetScreenCommand}" />
+                <Button Classes="link" Content="Detect it automatically" Command="{Binding AutoScreenCommand}"
+                        IsVisible="{Binding ScreenIsManual}" Margin="8,0,0,0" FontSize="13" />
+              </StackPanel>
+            </StackPanel>
+          </Grid>
+        </Border>
+      </StackPanel>
+
+      <!-- activity -->
+      <TextBlock Classes="section" Text="Recent activity" />
+      <Border Classes="card">
+        <StackPanel>
+          <Border Classes="well" IsVisible="{Binding HasActivity}">
+            <SelectableTextBlock Classes="mono" Text="{Binding Activity}" FontSize="11.5" TextWrapping="Wrap"
+                                 LineHeight="17" />
+          </Border>
+          <TextBlock Classes="cardText" Text="Nothing logged yet." IsVisible="{Binding !HasActivity}" Margin="0" />
+          <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,12,0,0">
+            <Button Content="Refresh" Command="{Binding RefreshActivityCommand}" />
+            <Button Content="Open the log folder" Command="{Binding OpenLogsCommand}" />
+            <Button Content="Restart Ready KVM" Command="{Binding RestartServiceCommand}" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <!-- about -->
+      <TextBlock Classes="section" Text="About" />
+      <Border Classes="card">
+        <Grid ColumnDefinitions="Auto,*">
+          <Image Source="/Gui/Assets/readykvm.png" Width="36" Height="36" VerticalAlignment="Top" Margin="0,0,16,0" />
+          <StackPanel Grid.Column="1">
+            <TextBlock Classes="cardTitle" Text="{Binding VersionText}" />
+            <TextBlock Classes="cardText" Text="Use one keyboard and mouse across all your PCs, and share the clipboard between them." />
+            <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" Margin="0,10,0,0">
+              <TextBlock Classes="label" Text="Website" Margin="0,0,24,6" VerticalAlignment="Center" />
+              <Button Grid.Column="1" Classes="link" Content="{Binding Website}" Command="{Binding OpenWebsiteCommand}"
+                      FontSize="12.5" HorizontalAlignment="Left" Margin="0,0,0,6" />
+              <TextBlock Grid.Row="1" Classes="label" Text="Settings" Margin="0,0,24,0" />
+              <SelectableTextBlock Grid.Row="1" Grid.Column="1" Classes="value" Text="{Binding SettingsFolder}" />
+            </Grid>
+          </StackPanel>
+        </Grid>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

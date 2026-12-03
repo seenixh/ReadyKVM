@@ -1,0 +1,131 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:ReadyKvm.Linux.Gui.ViewModels"
+        xmlns:pages="using:ReadyKvm.Linux.Gui.Pages"
+        x:Class="ReadyKvm.Linux.Gui.MainWindow"
+        x:DataType="vm:MainViewModel"
+        Title="Ready KVM"
+        Icon="/Gui/Assets/readykvm.png"
+        Width="1040" Height="720" MinWidth="820" MinHeight="540"
+        WindowStartupLocation="CenterScreen"
+        FontFamily="fonts:Inter#Inter"
+        Background="{DynamicResource PageBackground}">
+
+  <Grid ColumnDefinitions="268,*">
+
+    <!-- sidebar: name, pages, and what Ready KVM is doing -->
+    <Border Grid.Column="0" Background="{DynamicResource SidebarBackground}"
+            BorderBrush="{DynamicResource CardBorder}" BorderThickness="0,0,1,0">
+      <DockPanel Margin="14,22,14,16">
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="12" Margin="8,0,0,26">
+          <Image Source="/Gui/Assets/readykvm.png" Width="40" Height="40" />
+          <StackPanel VerticalAlignment="Center">
+            <TextBlock Text="Ready KVM" FontSize="17" FontWeight="SemiBold" />
+            <TextBlock Text="One keyboard &amp; mouse, every PC" FontSize="11.5"
+                       Foreground="{DynamicResource SecondaryText}" />
+          </StackPanel>
+        </StackPanel>
+
+        <Border DockPanel.Dock="Bottom" Classes="card" Padding="16,14">
+          <StackPanel Spacing="6">
+            <StackPanel Orientation="Horizontal" Spacing="9">
+              <Ellipse Classes="dot" Classes.good="{Binding StatusGood}" Classes.warn="{Binding StatusWarn}"
+                       Classes.bad="{Binding StatusBad}" />
+              <TextBlock Text="{Binding StatusTitle}" FontSize="14" FontWeight="SemiBold" />
+            </StackPanel>
+            <TextBlock Classes="cardText" Text="{Binding StatusDetail}" Margin="0" />
+            <Button Content="{Binding PauseText}" Command="{Binding PauseCommand}" IsVisible="{Binding Running}"
+                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="0,6,0,0" />
+            <Button Classes="accent" Content="Start Ready KVM" Command="{Binding StartServiceCommand}"
+                    IsVisible="{Binding NotRunning}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                    Margin="0,6,0,0" />
+            <Button Classes="link" Command="{Binding ShowSettingsCommand}" IsVisible="{Binding HasUpdateHint}"
+                    Margin="0,4,0,0">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <Path Classes="icon" Data="{StaticResource IconDownload}" Stroke="{DynamicResource Gold}"
+                      Width="14" Height="14" />
+                <TextBlock Text="{Binding UpdateHint}" FontSize="12.5" />
+              </StackPanel>
+            </Button>
+          </StackPanel>
+        </Border>
+
+        <StackPanel Spacing="2">
+          <RadioButton Classes="nav" GroupName="Pages" IsChecked="{Binding ShowDevices}">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <Path Classes="icon" Data="{StaticResource IconDevices}" />
+              <TextBlock Text="Devices" />
+            </StackPanel>
+          </RadioButton>
+          <RadioButton Classes="nav" GroupName="Pages" IsChecked="{Binding ShowSharing}">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <Path Classes="icon" Data="{StaticResource IconClipboard}" />
+              <TextBlock Text="Clipboard &amp; files" />
+            </StackPanel>
+          </RadioButton>
+          <RadioButton Classes="nav" GroupName="Pages" IsChecked="{Binding ShowSecurity}">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <Path Classes="icon" Data="{StaticResource IconShield}" />
+              <TextBlock Text="Security" />
+            </StackPanel>
+          </RadioButton>
+          <RadioButton Classes="nav" GroupName="Pages" IsChecked="{Binding ShowSettings}">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <Path Classes="icon" Data="{StaticResource IconSettings}" />
+              <TextBlock Text="Settings" />
+            </StackPanel>
+          </RadioButton>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+
+    <!-- the page -->
+    <Grid Grid.Column="1" RowDefinitions="Auto,*">
+      <StackPanel Grid.Row="0" Margin="40,20,40,0" MaxWidth="920" HorizontalAlignment="Stretch" Spacing="10"
+                  IsVisible="{Binding HasProblem}">
+        <Border Classes="card problem" Padding="16,12">
+          <Grid ColumnDefinitions="Auto,*,Auto">
+            <Path Classes="icon" Data="{StaticResource IconWarning}" Stroke="{DynamicResource BadBrush}"
+                  VerticalAlignment="Top" Margin="0,1,12,0" />
+            <TextBlock Grid.Column="1" Text="{Binding Problem}" TextWrapping="Wrap" VerticalAlignment="Center" />
+            <Button Grid.Column="2" Content="Dismiss" Command="{Binding DismissProblemCommand}" Margin="16,0,0,0" />
+          </Grid>
+        </Border>
+      </StackPanel>
+
+      <Panel Grid.Row="1">
+        <Panel IsVisible="{Binding ShowDevices}">
+          <pages:DevicesPage DataContext="{Binding Devices}" />
+        </Panel>
+        <Panel IsVisible="{Binding ShowSharing}">
+          <pages:SharingPage DataContext="{Binding Sharing}" />
+        </Panel>
+        <Panel IsVisible="{Binding ShowSecurity}">
+          <pages:SecurityPage DataContext="{Binding Security}" />
+        </Panel>
+        <Panel IsVisible="{Binding ShowSettings}">
+          <pages:SettingsPage DataContext="{Binding Settings}" />
+        </Panel>
+
+        <!-- Shown over the page while the background service isn't running. -->
+        <Border IsVisible="{Binding CoverPage}" Background="{DynamicResource PageBackground}">
+          <Border Classes="card note" MaxWidth="560" VerticalAlignment="Center" HorizontalAlignment="Center"
+                  Padding="28,24" Margin="40">
+            <StackPanel Spacing="10">
+              <Border Classes="badge" HorizontalAlignment="Left" Margin="0,0,0,4">
+                <Path Classes="icon" Data="{StaticResource IconPower}" />
+              </Border>
+              <TextBlock Text="Ready KVM isn't running" FontSize="20" FontWeight="SemiBold" />
+              <TextBlock Classes="cardText" FontSize="13.5"
+                         Text="Ready KVM runs in the background, so other PCs can use this one even while this window is closed. It isn't running right now." />
+              <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,8,0,0">
+                <Button Classes="accent" Content="Start Ready KVM" Command="{Binding StartServiceCommand}" />
+                <Button Content="Settings and activity" Command="{Binding ShowSettingsCommand}" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+        </Border>
+      </Panel>
+    </Grid>
+  </Grid>
+</Window>

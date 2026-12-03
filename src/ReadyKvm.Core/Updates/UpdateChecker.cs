@@ -18,14 +18,30 @@ public static class AppLinks
     public const string DownloadPrefix = $"{RepositoryUrl}/releases/download/";
 }
 
-/// <summary>A newer release found on GitHub.</summary>
+/// <summary>A newer release found on GitHub. The installer is this platform's download, if the release has one.</summary>
 public sealed record UpdateInfo(
     Version Version,
     string Tag,
     string ReleaseUrl,
     string? InstallerUrl,
     string? InstallerName,
-    string? InstallerSha256);
+    string? InstallerSha256)
+{
+    /// <summary>The release notes (Markdown), if any.</summary>
+    public string? Notes { get; init; }
+}
+
+/// <summary>Which of a release's downloads is the one for this platform.</summary>
+public static class UpdatePackages
+{
+    /// <summary>ReadyKVM-Setup-1.2.3.exe</summary>
+    public static bool WindowsInstaller(string name) =>
+        name.StartsWith("ReadyKVM-Setup", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>ReadyKVM-1.2.3-linux-x64.tar.gz</summary>
+    public static bool LinuxX64(string name) =>
+        name.StartsWith("ReadyKVM-", StringComparison.OrdinalIgnoreCase) && name.EndsWith("-linux-x64.tar.gz", StringComparison.OrdinalIgnoreCase);
+}
 
 /// <summary>
 /// Asks GitHub for the latest Ready KVM release and downloads its installer. The request carries no
@@ -36,11 +52,14 @@ public sealed class UpdateChecker
     private static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(20);
     private readonly HttpClient _http;
     private readonly Version _current;
+    private readonly Func<string, bool> _isPackage;
 
-    public UpdateChecker(HttpClient http, Version current)
+    /// <param name="isPackage">Picks this platform's download by its file name (the Windows installer by default).</param>
+    public UpdateChecker(HttpClient http, Version current, Func<string, bool>? isPackage = null)
     {
         _http = http;
         _current = Normalize(current);
+        _isPackage = isPackage ?? UpdatePackages.WindowsInstaller;
     }
 
     public Version CurrentVersion => _current;
@@ -63,12 +82,13 @@ public sealed class UpdateChecker
         response.EnsureSuccessStatusCode();
         await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
         using var document = await JsonDocument.ParseAsync(stream, cancellationToken: timeout.Token).ConfigureAwait(false);
-        return Evaluate(document.RootElement, _current);
+        return Evaluate(document.RootElement, _current, _isPackage);
     }
 
     /// <summary>Reads a GitHub "latest release" response and returns it if it is newer than <paramref name="current"/>.</summary>
-    public static UpdateInfo? Evaluate(JsonElement release, Version current)
+    public static UpdateInfo? Evaluate(JsonElement release, Version current, Func<string, bool>? isPackage = null)
     {
+        isPackage ??= UpdatePackages.WindowsInstaller;
         if (GetBool(release, "draft") || GetBool(release, "prerelease"))
         {
             return null;
@@ -87,10 +107,7 @@ public sealed class UpdateChecker
             {
                 var name = GetString(asset, "name");
                 var url = GetString(asset, "browser_download_url");
-                if (name is null || url is null
-                    || !name.StartsWith("ReadyKVM-Setup", StringComparison.OrdinalIgnoreCase)
-                    || !name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
-                    || !url.StartsWith(AppLinks.DownloadPrefix, StringComparison.Ordinal))
+                if (name is null || url is null || !isPackage(name) || !url.StartsWith(AppLinks.DownloadPrefix, StringComparison.Ordinal))
                 {
                     continue;
                 }
@@ -106,7 +123,7 @@ public sealed class UpdateChecker
         var releaseUrl = GetString(release, "html_url") is { } html && html.StartsWith(AppLinks.RepositoryUrl, StringComparison.Ordinal)
             ? html
             : AppLinks.ReleasesUrl;
-        return new UpdateInfo(version, tag, releaseUrl, installerUrl, installerName, sha256);
+        return new UpdateInfo(version, tag, releaseUrl, installerUrl, installerName, sha256) { Notes = GetString(release, "body") };
     }
 
     /// <summary>Parses tags like "v1.2.3" or "1.2".</summary>

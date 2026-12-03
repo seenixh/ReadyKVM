@@ -1,0 +1,94 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:ReadyKvm.Linux.Gui.ViewModels"
+             x:Class="ReadyKvm.Linux.Gui.Pages.SharingPage"
+             x:DataType="vm:SharingViewModel">
+  <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="40,30,40,40" MaxWidth="920">
+      <TextBlock Classes="pageTitle" Text="Clipboard &amp; files" />
+      <TextBlock Classes="pageSubtitle" Text="Copy on one PC and paste on another, and drag files from your other PCs onto this one." />
+
+      <StackPanel IsVisible="{Binding HasStatus}">
+        <!-- clipboard -->
+        <TextBlock Classes="section" Text="Clipboard" />
+        <Border Classes="card">
+          <StackPanel>
+            <Grid ColumnDefinitions="Auto,*,Auto">
+              <Border Classes="badge">
+                <Path Classes="icon" Data="{StaticResource IconClipboard}" />
+              </Border>
+              <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                <TextBlock Classes="cardTitle" Text="Share the clipboard" />
+                <TextBlock Classes="cardText" Text="Copy on any of your PCs and paste on this one, and the other way round." />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="2" IsChecked="{Binding ShareClipboard}" />
+            </Grid>
+
+            <StackPanel Margin="52,12,0,0" Spacing="2" IsEnabled="{Binding ShareClipboard}">
+              <CheckBox Content="Text" IsChecked="{Binding ShareText}" />
+              <CheckBox Content="Pictures" IsChecked="{Binding ShareImages}" />
+              <CheckBox Content="Files" IsChecked="{Binding ShareFiles}" />
+              <StackPanel Orientation="Horizontal" Spacing="10" Margin="28,6,0,0" IsEnabled="{Binding ShareFiles}">
+                <TextBlock Text="Largest files to copy" FontSize="13" VerticalAlignment="Center" />
+                <NumericUpDown Value="{Binding MaxClipboardFilesMb}" Minimum="1" Maximum="1000000" Increment="100"
+                               FormatString="0" />
+                <TextBlock Text="MB" FontSize="13" VerticalAlignment="Center" />
+              </StackPanel>
+            </StackPanel>
+
+            <Border Classes="divider" />
+            <StackPanel Orientation="Horizontal" Spacing="9">
+              <Ellipse Classes="dot" Classes.good="{Binding ClipboardWorks}" Classes.bad="{Binding ClipboardBroken}"
+                       Width="8" Height="8" />
+              <TextBlock Classes="cardText" Text="{Binding ClipboardBackend}" Margin="0" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
+
+        <!-- drag and drop -->
+        <TextBlock Classes="section" Text="Drag and drop" />
+        <Border Classes="card">
+          <StackPanel>
+            <Grid ColumnDefinitions="Auto,*,Auto">
+              <Border Classes="badge">
+                <Path Classes="icon" Data="{StaticResource IconPointer}" />
+              </Border>
+              <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                <TextBlock Classes="cardTitle" Text="Receive dragged files" />
+                <TextBlock Classes="cardText"
+                           Text="Drag files on another PC's screen across to this one and let go: they're saved in the folder below." />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="2" IsChecked="{Binding DragDrop}" />
+            </Grid>
+            <StackPanel Orientation="Horizontal" Spacing="10" Margin="52,12,0,0" IsEnabled="{Binding DragDrop}">
+              <TextBlock Text="Largest drag" FontSize="13" VerticalAlignment="Center" />
+              <NumericUpDown Value="{Binding MaxDragDropMb}" Minimum="1" Maximum="1000000" Increment="512"
+                             FormatString="0" />
+              <TextBlock Text="MB" FontSize="13" VerticalAlignment="Center" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
+
+        <!-- received files -->
+        <TextBlock Classes="section" Text="Received files" />
+        <Border Classes="card">
+          <Grid ColumnDefinitions="Auto,*">
+            <Border Classes="badge">
+              <Path Classes="icon" Data="{StaticResource IconFolder}" />
+            </Border>
+            <StackPanel Grid.Column="1">
+              <TextBlock Classes="cardTitle" Text="Save files from other PCs in" />
+              <SelectableTextBlock Classes="cardText" Text="{Binding ReceivedFolder}" />
+              <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,12,0,0">
+                <Button Content="Change…" Command="{Binding ChangeFolderCommand}" />
+                <Button Content="Open" Command="{Binding OpenFolderCommand}" />
+                <Button Classes="link" Content="Use the default folder" Command="{Binding DefaultFolderCommand}"
+                        Margin="8,0,0,0" FontSize="13" />
+              </StackPanel>
+            </StackPanel>
+          </Grid>
+        </Border>
+      </StackPanel>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

@@ -1,3 +1,4 @@
 # Linux scripts and service files must keep Linux line endings.
 *.sh text eol=lf
 *.service text eol=lf
+*.desktop text eol=lf

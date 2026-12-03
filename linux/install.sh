@@ -1,14 +1,18 @@
 #!/bin/sh
 # Installs Ready KVM for you (no system files except one permission rule, if needed):
-#   - the "readykvm" command, in ~/.local/bin
+#   - the "readykvm" command, in ~/.local/bin, and Ready KVM in your app menu
 #   - a background service that starts Ready KVM whenever you log in to the desktop
 # Run it as yourself, not with sudo:   sh install.sh
 # Remove Ready KVM again with:          sh install.sh --uninstall
+# Ready KVM's updater runs the new version's copy with --update: no questions, no password prompts.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
-app_dir="${XDG_DATA_HOME:-$HOME/.local/share}/readykvm"
+data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+app_dir="$data_home/readykvm"
 bin_dir="$HOME/.local/bin"
+menu_file="$data_home/applications/readykvm.desktop"
+icon_dirs="$data_home/icons/hicolor/256x256/apps $data_home/icons/hicolor/scalable/apps"
 unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 unit=readykvm.service
 rule_file=/etc/udev/rules.d/60-readykvm-uinput.rules
@@ -18,6 +22,15 @@ rule='KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node
 say() { printf '%s\n' "$*"; }
 has() { command -v "$1" >/dev/null 2>&1; }
 user_systemd() { has systemctl && systemctl --user show-environment >/dev/null 2>&1; }
+refresh_menu() {
+    if has update-desktop-database; then update-desktop-database "$data_home/applications" >/dev/null 2>&1 || true; fi
+    if has gtk-update-icon-cache; then gtk-update-icon-cache -q -t "$data_home/icons/hicolor" >/dev/null 2>&1 || true; fi
+}
+
+updating=false
+if [ "${1:-}" = "--update" ]; then
+    updating=true
+fi
 
 if [ "$(id -u)" -eq 0 ]; then
     say "Please run this as yourself, not as root or with sudo:  sh install.sh"
@@ -30,7 +43,9 @@ if [ "${1:-}" = "--uninstall" ]; then
     if user_systemd; then
         systemctl --user disable --now "$unit" >/dev/null 2>&1 || true
     fi
-    rm -f "$unit_dir/$unit" "$bin_dir/readykvm"
+    rm -f "$unit_dir/$unit" "$bin_dir/readykvm" "$menu_file"
+    for dir in $icon_dirs; do rm -f "$dir/readykvm.png" "$dir/readykvm.svg"; done
+    refresh_menu
     rm -rf "$app_dir"
     if user_systemd; then
         systemctl --user daemon-reload || true
@@ -57,20 +72,42 @@ if [ ! -f "$here/readykvm" ]; then
 fi
 
 # ---- program -----------------------------------------------------------------------------------------------
+# Each file is copied next to its place and then renamed over it, so a running copy (the window, during an
+# update) keeps working until it restarts.
+put() { # put SOURCE TARGET MODE
+    cp "$1" "$2.new"
+    chmod "$3" "$2.new"
+    mv -f "$2.new" "$2"
+}
+
 say "Installing Ready KVM..."
 if user_systemd; then
     systemctl --user stop "$unit" >/dev/null 2>&1 || true
 fi
-mkdir -p "$app_dir" "$bin_dir" "$unit_dir"
-cp "$here/readykvm" "$app_dir/readykvm.new"
-chmod 755 "$app_dir/readykvm.new"
-mv -f "$app_dir/readykvm.new" "$app_dir/readykvm"
+mkdir -p "$app_dir" "$bin_dir" "$unit_dir" "$data_home/applications"
+put "$here/readykvm" "$app_dir/readykvm" 755
+for lib in "$here"/*.so; do
+    if [ -f "$lib" ]; then put "$lib" "$app_dir/$(basename "$lib")" 644; fi
+done
 ln -sf "$app_dir/readykvm" "$bin_dir/readykvm"
+
+# ---- app menu ----------------------------------------------------------------------------------------------
+for dir in $icon_dirs; do mkdir -p "$dir"; done
+if [ -f "$here/readykvm.png" ]; then put "$here/readykvm.png" "$data_home/icons/hicolor/256x256/apps/readykvm.png" 644; fi
+if [ -f "$here/readykvm.svg" ]; then put "$here/readykvm.svg" "$data_home/icons/hicolor/scalable/apps/readykvm.svg" 644; fi
+if [ -f "$here/readykvm.desktop" ]; then
+    sed "s|@BIN@|$app_dir/readykvm|g" "$here/readykvm.desktop" >"$menu_file.new"
+    chmod 644 "$menu_file.new"
+    mv -f "$menu_file.new" "$menu_file"
+fi
+refresh_menu
 
 # ---- permission for the virtual mouse and keyboard ---------------------------------------------------------
 # Other PCs' input arrives through /dev/uinput. Many systems (including SteamOS, through Steam) already let the
 # logged-in user use it; otherwise a udev rule grants it to whoever is using this PC's screen.
-if [ ! -w /dev/uinput ]; then
+if [ ! -w /dev/uinput ] && [ "$updating" = true ]; then
+    say "Note: Ready KVM can't use /dev/uinput yet. Run install.sh from a terminal to add that permission."
+elif [ ! -w /dev/uinput ]; then
     say ""
     say "Ready KVM needs permission to add a virtual mouse and keyboard, so other PCs can control this one."
     rule_added=false
@@ -104,7 +141,7 @@ case "${XDG_CURRENT_DESKTOP:-}" in
     *GNOME* | *gnome*) needs_tool=true ;;
     *) if [ -n "${WAYLAND_DISPLAY:-}" ]; then needs_tool=false; else needs_tool=true; fi ;;
 esac
-if $needs_tool && ! has xclip && ! has xsel && ! has wl-copy; then
+if [ "$updating" = false ] && $needs_tool && ! has xclip && ! has xsel && ! has wl-copy; then
     os_id=$(. /etc/os-release 2>/dev/null && printf '%s' "${ID:-}")
     want=xclip
     install_cmd=""
@@ -142,6 +179,15 @@ if user_systemd; then
     fi
 fi
 
+if [ "$updating" = true ]; then
+    if [ "$started" = true ]; then
+        say "Ready KVM is updated and running."
+    else
+        say "Ready KVM is updated, but the background service didn't start: journalctl --user -u readykvm says why."
+    fi
+    exit 0
+fi
+
 say ""
 if [ "$started" = true ]; then
     say "Ready KVM is installed and running. It starts by itself whenever you log in."
@@ -154,7 +200,7 @@ say ""
 say ""
 say "Next:"
 say "  1. In Ready KVM on Windows, open Devices, click Pair on this PC, and enter its security key"
-say "     (shown above; 'readykvm key' shows it again)."
+say "     (shown above; 'readykvm key' shows it again, and so does Ready KVM in your app menu)."
 say "  2. Drag this PC's tile to where it sits on your desk."
 if has ufw; then
     say "  If you turned on Ubuntu's firewall (sudo ufw status), let Ready KVM through:"

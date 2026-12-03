@@ -14,7 +14,7 @@ if (args.Length != 2)
 var source = Path.GetFullPath(args[0]).TrimEnd(Path.DirectorySeparatorChar);
 var output = Path.GetFullPath(args[1]);
 var root = Path.GetFileName(source);
-string[] textExtensions = [".sh", ".service", ".txt", ".rules", ".md"];
+string[] textExtensions = [".sh", ".service", ".desktop", ".txt", ".rules", ".md", ".svg"];
 const UnixFileMode Executable = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
     | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute;
 const UnixFileMode Regular = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead;

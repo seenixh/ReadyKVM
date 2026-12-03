@@ -1,0 +1,139 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:ReadyKvm.Linux.Gui.ViewModels"
+             x:Class="ReadyKvm.Linux.Gui.Pages.DevicesPage"
+             x:DataType="vm:DevicesViewModel">
+  <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="40,30,40,40" MaxWidth="920">
+      <TextBlock Classes="pageTitle" Text="Devices" />
+      <TextBlock Classes="pageSubtitle" Text="This PC, and the other PCs Ready KVM has found on your network." />
+
+      <!-- What stops other PCs using this one, if anything. -->
+      <Border Classes="card problem" Margin="0,22,0,0" IsVisible="{Binding HasInputProblem}">
+        <Grid ColumnDefinitions="Auto,*">
+          <Path Classes="icon" Data="{StaticResource IconWarning}" Stroke="{DynamicResource BadBrush}"
+                VerticalAlignment="Top" Margin="0,1,14,0" />
+          <StackPanel Grid.Column="1">
+            <TextBlock Classes="cardTitle" Text="Other PCs can't control this PC yet" />
+            <SelectableTextBlock Classes="cardText" Text="{Binding InputProblem}" />
+          </StackPanel>
+        </Grid>
+      </Border>
+      <Border Classes="card problem" Margin="0,12,0,0" IsVisible="{Binding HasNetworkProblem}">
+        <Grid ColumnDefinitions="Auto,*">
+          <Path Classes="icon" Data="{StaticResource IconWarning}" Stroke="{DynamicResource BadBrush}"
+                VerticalAlignment="Top" Margin="0,1,14,0" />
+          <StackPanel Grid.Column="1">
+            <TextBlock Classes="cardTitle" Text="Ready KVM can't use the network" />
+            <SelectableTextBlock Classes="cardText" Text="{Binding NetworkProblem}" />
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!-- this PC -->
+      <TextBlock Classes="section" Text="This PC" />
+      <Border Classes="card">
+        <Grid ColumnDefinitions="Auto,*">
+          <Border Classes="badge">
+            <Path Classes="icon" Data="{StaticResource IconDevices}" />
+          </Border>
+          <StackPanel Grid.Column="1">
+            <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding NotEditingName}">
+              <TextBlock Text="{Binding MachineName}" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"
+                         TextTrimming="CharacterEllipsis" />
+              <Button Grid.Column="1" Content="Rename" Command="{Binding RenameCommand}" />
+            </Grid>
+            <StackPanel IsVisible="{Binding EditingName}" Spacing="8">
+              <TextBlock Classes="cardTitle" Text="The name other PCs see" />
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBox Text="{Binding NameText}" Width="300" MaxLength="64" PlaceholderText="This PC's name" />
+                <Button Classes="accent" Content="Save" Command="{Binding SaveNameCommand}" IsDefault="True" />
+                <Button Content="Cancel" Command="{Binding CancelNameCommand}" IsCancel="True" />
+              </StackPanel>
+              <StackPanel Orientation="Horizontal" Spacing="12">
+                <TextBlock Classes="cardText" Text="{Binding NameLimit}" Margin="0" VerticalAlignment="Center" />
+                <Button Classes="link" Content="Use the computer's name" Command="{Binding ResetNameCommand}"
+                        FontSize="12.5" />
+              </StackPanel>
+            </StackPanel>
+
+            <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto" Margin="0,12,0,0">
+              <TextBlock Grid.Row="0" Classes="label" Text="Address" Margin="0,0,24,6" />
+              <SelectableTextBlock Grid.Row="0" Grid.Column="1" Classes="value" Text="{Binding Address}" />
+              <TextBlock Grid.Row="1" Classes="label" Text="Screen" Margin="0,0,24,6" />
+              <TextBlock Grid.Row="1" Grid.Column="1" Classes="value" Text="{Binding Screen}" />
+              <TextBlock Grid.Row="2" Classes="label" Text="Clipboard" Margin="0,0,24,0" />
+              <TextBlock Grid.Row="2" Grid.Column="1" Classes="value" Text="{Binding Clipboard}" />
+            </Grid>
+            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,12,0,0" IsVisible="{Binding ControlledBy, Converter={x:Static ObjectConverters.IsNotNull}}">
+              <Ellipse Classes="dot good" />
+              <TextBlock Classes="good" Text="{Binding ControlledBy}" FontSize="12.5" FontWeight="Medium" />
+            </StackPanel>
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!-- other PCs -->
+      <TextBlock Classes="section" Text="Other PCs" />
+      <ItemsControl ItemsSource="{Binding Peers}" IsVisible="{Binding HasPeers}">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate>
+            <StackPanel Spacing="8" />
+          </ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:PeerItem">
+            <Border Classes="card" Padding="20,14">
+              <StackPanel>
+                <Grid ColumnDefinitions="Auto,*,Auto">
+                  <Border Classes="badge">
+                    <Path Classes="icon" Data="{StaticResource IconLaptop}" />
+                  </Border>
+                  <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <Ellipse Classes="dot" Classes.good="{Binding Connected}" Width="8" Height="8" />
+                      <TextBlock Classes="cardTitle" Text="{Binding Name}" />
+                    </StackPanel>
+                    <TextBlock Classes="cardText" Text="{Binding Detail}" />
+                  </StackPanel>
+                  <Button Grid.Column="2" Content="Forget" Command="{Binding AskForgetCommand}"
+                          IsVisible="{Binding ShowForget}" Margin="16,0,0,0" />
+                </Grid>
+                <Border Classes="well" Margin="52,12,0,0" IsVisible="{Binding Confirming}">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="{Binding ForgetQuestion}" TextWrapping="Wrap" FontSize="12.5"
+                               VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" Margin="16,0,0,0">
+                      <Button Classes="accent" Content="Forget" Command="{Binding ForgetCommand}" />
+                      <Button Content="Cancel" Command="{Binding CancelForgetCommand}" />
+                    </StackPanel>
+                  </Grid>
+                </Border>
+              </StackPanel>
+            </Border>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <Border Classes="card" IsVisible="{Binding NoPeers}">
+        <StackPanel>
+          <TextBlock Classes="cardTitle" Text="No other PCs found yet" />
+          <TextBlock Classes="cardText"
+                     Text="Install Ready KVM on your other PCs, on the same network as this one. They appear here when Ready KVM finds them." />
+        </StackPanel>
+      </Border>
+
+      <!-- pairing -->
+      <Border Classes="card note" Margin="0,16,0,0" IsVisible="{Binding HasStatus}">
+        <Grid ColumnDefinitions="Auto,*">
+          <Border Classes="badge">
+            <Path Classes="icon" Data="{StaticResource IconKey}" />
+          </Border>
+          <StackPanel Grid.Column="1">
+            <TextBlock Classes="cardTitle" Text="Add this PC on Windows" />
+            <SelectableTextBlock Classes="cardText" Text="{Binding PairingHint}" />
+          </StackPanel>
+        </Grid>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>
