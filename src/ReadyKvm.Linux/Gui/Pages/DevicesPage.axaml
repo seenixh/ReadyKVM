@@ -6,9 +6,9 @@
   <ScrollViewer HorizontalScrollBarVisibility="Disabled">
     <StackPanel Margin="40,30,40,40" MaxWidth="920">
       <TextBlock Classes="pageTitle" Text="Devices" />
-      <TextBlock Classes="pageSubtitle" Text="This PC, and the other PCs Ready KVM has found on your network." />
+      <TextBlock Classes="pageSubtitle" Text="Arrange your PCs the way they sit on your desk, and pair this PC with your others." />
 
-      <!-- What stops other PCs using this one, if anything. -->
+      <!-- What stops this PC working with others, if anything. -->
       <Border Classes="card problem" Margin="0,22,0,0" IsVisible="{Binding HasInputProblem}">
         <Grid ColumnDefinitions="Auto,*">
           <Path Classes="icon" Data="{StaticResource IconWarning}" Stroke="{DynamicResource BadBrush}"
@@ -16,6 +16,17 @@
           <StackPanel Grid.Column="1">
             <TextBlock Classes="cardTitle" Text="Other PCs can't control this PC yet" />
             <SelectableTextBlock Classes="cardText" Text="{Binding InputProblem}" />
+          </StackPanel>
+        </Grid>
+      </Border>
+      <Border Classes="card note" Margin="0,12,0,0" IsVisible="{Binding HasControlProblem}">
+        <Grid ColumnDefinitions="Auto,*">
+          <Path Classes="icon" Data="{StaticResource IconWarning}" Stroke="{DynamicResource WarnBrush}"
+                VerticalAlignment="Top" Margin="0,1,14,0" />
+          <StackPanel Grid.Column="1">
+            <TextBlock Classes="cardTitle" Text="This PC's mouse and keyboard can't control other PCs" />
+            <SelectableTextBlock Classes="cardText" Text="{Binding ControlProblem}" />
+            <TextBlock Classes="cardText" Text="Other PCs can still control this one." />
           </StackPanel>
         </Grid>
       </Border>
@@ -28,6 +39,105 @@
             <SelectableTextBlock Classes="cardText" Text="{Binding NetworkProblem}" />
           </StackPanel>
         </Grid>
+      </Border>
+
+      <!-- the layout -->
+      <TextBlock Classes="section" Text="Layout" />
+      <Border Classes="card" Padding="20,16" IsVisible="{Binding HasLayout}">
+        <StackPanel>
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Classes="cardText" Margin="0" Text="{Binding LayoutHint}" VerticalAlignment="Center" />
+            <Button Grid.Column="1" Content="Cancel" Command="{Binding CancelMoveCommand}" IsVisible="{Binding Moving}"
+                    Margin="16,0,0,0" />
+          </Grid>
+          <ItemsControl Name="LayoutItems" ItemsSource="{Binding Cells}" HorizontalAlignment="Center" Margin="0,14,0,0">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <UniformGrid x:DataType="vm:DevicesViewModel" Rows="{Binding Rows}" Columns="{Binding Columns}" />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:LayoutCellItem">
+                <Panel Classes="place" Classes.target="{Binding IsDropTarget}" Width="156" Height="130" Margin="5"
+                       PointerPressed="Place_PointerPressed" PointerMoved="Place_PointerMoved"
+                       PointerReleased="Place_PointerReleased" PointerCaptureLost="Place_CaptureLost">
+                  <!-- an empty place -->
+                  <Rectangle RadiusX="10" RadiusY="10" Stroke="{DynamicResource TileEmptyStroke}" StrokeThickness="1.5"
+                             StrokeDashArray="4,3" IsVisible="{Binding IsEmpty}" />
+                  <TextBlock Text="Empty spot" FontSize="12" Foreground="{DynamicResource SecondaryText}"
+                             HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding IsEmpty}" />
+
+                  <!-- a PC -->
+                  <Border Classes="tile" Classes.selected="{Binding IsSelected}" Classes.offline="{Binding IsOffline}"
+                          IsVisible="{Binding HasMachine}" ToolTip.Tip="Drag to move it, or click it and then its new place.">
+                    <Grid RowDefinitions="*,Auto,Auto">
+                      <Border Classes="screen" Classes.self="{Binding IsSelf}" Classes.online="{Binding IsPeerOnline}">
+                        <Panel>
+                          <Path Classes="icon" Data="{StaticResource IconDevices}" />
+                          <Border Classes="chip" Background="#40FFFFFF" HorizontalAlignment="Left" IsVisible="{Binding IsSelf}">
+                            <TextBlock Text="This PC" Foreground="White" />
+                          </Border>
+                          <Border Classes="chip" Background="#F2FFFFFF" HorizontalAlignment="Right" IsVisible="{Binding HasPointer}"
+                                  ToolTip.Tip="The pointer is on this PC">
+                            <StackPanel Orientation="Horizontal" Spacing="3">
+                              <Path Classes="icon" Data="{StaticResource IconPointer}" Width="9" Height="9" Stroke="#202020"
+                                    StrokeThickness="2" />
+                              <TextBlock Text="Pointer" FontSize="10" Foreground="#202020" />
+                            </StackPanel>
+                          </Border>
+                        </Panel>
+                      </Border>
+                      <Grid Grid.Row="1" ColumnDefinitions="*,Auto" Margin="2,7,0,0">
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
+                        <Button Grid.Column="1" Classes="plain" Margin="4,0,0,0"
+                                Command="{Binding RemoveCommand}" IsVisible="{Binding CanRemove}"
+                                ToolTip.Tip="Take it out of the layout">
+                          <Path Classes="icon" Data="{StaticResource IconClose}" />
+                        </Button>
+                      </Grid>
+                      <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="6" Margin="2,2,0,0">
+                        <Ellipse Classes="dot" Classes.good="{Binding IsOnline}" Classes.warn="{Binding IsPaused}"
+                                 Width="7" Height="7" />
+                        <TextBlock Text="{Binding Detail}" FontSize="11" MaxWidth="118" TextTrimming="CharacterEllipsis"
+                                   Foreground="{DynamicResource SecondaryText}" />
+                      </StackPanel>
+                    </Grid>
+                  </Border>
+                </Panel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+
+          <Border Classes="divider" />
+          <WrapPanel>
+            <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,28,6">
+              <TextBlock Classes="label" Text="Columns" VerticalAlignment="Center" Margin="0,0,4,0" />
+              <Button Classes="square" Command="{Binding RemoveColumnCommand}" ToolTip.Tip="Remove a column">
+                <Path Classes="icon" Data="{StaticResource IconMinus}" Height="2" />
+              </Button>
+              <TextBlock Text="{Binding Columns}" Width="18" TextAlignment="Center" FontWeight="SemiBold" VerticalAlignment="Center" />
+              <Button Classes="square" Command="{Binding AddColumnCommand}" ToolTip.Tip="Add a column">
+                <Path Classes="icon" Data="{StaticResource IconPlus}" />
+              </Button>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,28,6">
+              <TextBlock Classes="label" Text="Rows" VerticalAlignment="Center" Margin="0,0,4,0" />
+              <Button Classes="square" Command="{Binding RemoveRowCommand}" ToolTip.Tip="Remove a row">
+                <Path Classes="icon" Data="{StaticResource IconMinus}" Height="2" />
+              </Button>
+              <TextBlock Text="{Binding Rows}" Width="18" TextAlignment="Center" FontWeight="SemiBold" VerticalAlignment="Center" />
+              <Button Classes="square" Command="{Binding AddRowCommand}" ToolTip.Tip="Add a row">
+                <Path Classes="icon" Data="{StaticResource IconPlus}" />
+              </Button>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,6"
+                        ToolTip.Tip="Past the outer edge of the last PC, the pointer comes back in on the first.">
+              <TextBlock Classes="label" Text="Wrap around" VerticalAlignment="Center" Margin="0" />
+              <ToggleSwitch IsChecked="{Binding WrapAround}" Margin="12,0,0,0" />
+            </StackPanel>
+          </WrapPanel>
+        </StackPanel>
       </Border>
 
       <!-- this PC -->
@@ -57,17 +167,23 @@
               </StackPanel>
             </StackPanel>
 
-            <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto" Margin="0,12,0,0">
+            <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto" Margin="0,12,0,0">
               <TextBlock Grid.Row="0" Classes="label" Text="Address" Margin="0,0,24,6" />
               <SelectableTextBlock Grid.Row="0" Grid.Column="1" Classes="value" Text="{Binding Address}" />
               <TextBlock Grid.Row="1" Classes="label" Text="Screen" Margin="0,0,24,6" />
               <TextBlock Grid.Row="1" Grid.Column="1" Classes="value" Text="{Binding Screen}" />
-              <TextBlock Grid.Row="2" Classes="label" Text="Clipboard" Margin="0,0,24,0" />
-              <TextBlock Grid.Row="2" Grid.Column="1" Classes="value" Text="{Binding Clipboard}" />
+              <TextBlock Grid.Row="2" Classes="label" Text="Mouse and keyboard" Margin="0,0,24,6" />
+              <TextBlock Grid.Row="2" Grid.Column="1" Classes="value" Text="{Binding MouseAndKeyboard}" />
+              <TextBlock Grid.Row="3" Classes="label" Text="Clipboard" Margin="0,0,24,0" />
+              <TextBlock Grid.Row="3" Grid.Column="1" Classes="value" Text="{Binding Clipboard}" />
             </Grid>
             <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,12,0,0" IsVisible="{Binding ControlledBy, Converter={x:Static ObjectConverters.IsNotNull}}">
               <Ellipse Classes="dot good" />
               <TextBlock Classes="good" Text="{Binding ControlledBy}" FontSize="12.5" FontWeight="Medium" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,12,0,0" IsVisible="{Binding PointerOn, Converter={x:Static ObjectConverters.IsNotNull}}">
+              <Ellipse Classes="dot good" />
+              <TextBlock Classes="good" Text="{Binding PointerOn}" FontSize="12.5" FontWeight="Medium" />
             </StackPanel>
           </StackPanel>
         </Grid>
@@ -96,9 +212,26 @@
                     </StackPanel>
                     <TextBlock Classes="cardText" Text="{Binding Detail}" />
                   </StackPanel>
-                  <Button Grid.Column="2" Content="Forget" Command="{Binding AskForgetCommand}"
-                          IsVisible="{Binding ShowForget}" Margin="16,0,0,0" />
+                  <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" Margin="16,0,0,0">
+                    <Button Content="Add to layout" Command="{Binding AddToLayoutCommand}" IsVisible="{Binding CanAddToLayout}" />
+                    <Button Classes="accent" Content="Pair" Command="{Binding BeginPairCommand}" IsVisible="{Binding ShowPair}" />
+                    <Button Content="Forget" Command="{Binding AskForgetCommand}" IsVisible="{Binding ShowForget}" />
+                  </StackPanel>
                 </Grid>
+                <Border Classes="well" Margin="52,12,0,0" IsVisible="{Binding Pairing}">
+                  <StackPanel Spacing="8">
+                    <TextBlock Text="{Binding PairPrompt}" TextWrapping="Wrap" FontSize="12.5" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <TextBox Classes="mono" Text="{Binding PairKey}" Width="230" PlaceholderText="XXXX-XXXX-XXXX-XXXX" />
+                      <Button Classes="accent" Content="Pair" Command="{Binding PairCommand}" IsDefault="True" />
+                      <Button Content="Cancel" Command="{Binding CancelPairCommand}" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding PairError}" IsVisible="{Binding HasPairError}" TextWrapping="Wrap"
+                               FontSize="12.5" Foreground="{DynamicResource BadBrush}" />
+                    <TextBlock Classes="cardText" Margin="0"
+                               Text="This PC keeps its own key: other PCs paired with it stay paired." />
+                  </StackPanel>
+                </Border>
                 <Border Classes="well" Margin="52,12,0,0" IsVisible="{Binding Confirming}">
                   <Grid ColumnDefinitions="*,Auto">
                     <TextBlock Text="{Binding ForgetQuestion}" TextWrapping="Wrap" FontSize="12.5"
@@ -118,7 +251,23 @@
         <StackPanel>
           <TextBlock Classes="cardTitle" Text="No other PCs found yet" />
           <TextBlock Classes="cardText"
-                     Text="Install Ready KVM on your other PCs, on the same network as this one. They appear here when Ready KVM finds them." />
+                     Text="Install Ready KVM on your other PCs (Windows or Linux), on the same network as this one. They appear here when Ready KVM finds them." />
+        </StackPanel>
+      </Border>
+
+      <!-- a PC that isn't found by itself -->
+      <Border Classes="card" Margin="0,8,0,0" IsVisible="{Binding HasStatus}">
+        <StackPanel>
+          <TextBlock Classes="cardTitle" Text="Connect by address" />
+          <TextBlock Classes="cardText"
+                     Text="For a PC that isn't listed (on another network, or where the network hides it). Ready KVM on that PC shows its address under Devices." />
+          <WrapPanel Margin="0,10,0,0">
+            <TextBox Text="{Binding ConnectAddress}" Width="220" Margin="0,0,8,6" PlaceholderText="192.168.1.20 or its name" />
+            <TextBox Classes="mono" Text="{Binding ConnectKey}" Width="250" Margin="0,0,8,6" PlaceholderText="Its key, if it uses another" />
+            <Button Content="Connect" Command="{Binding ConnectCommand}" Margin="0,0,0,6" />
+          </WrapPanel>
+          <TextBlock Classes="cardText" Text="{Binding ConnectMessage}" IsVisible="{Binding HasConnectMessage}"
+                     Classes.bad="{Binding ConnectFailed}" />
         </StackPanel>
       </Border>
 
@@ -129,7 +278,7 @@
             <Path Classes="icon" Data="{StaticResource IconKey}" />
           </Border>
           <StackPanel Grid.Column="1">
-            <TextBlock Classes="cardTitle" Text="Add this PC on Windows" />
+            <TextBlock Classes="cardTitle" Text="Pairing" />
             <SelectableTextBlock Classes="cardText" Text="{Binding PairingHint}" />
           </StackPanel>
         </Grid>

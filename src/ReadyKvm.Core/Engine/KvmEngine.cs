@@ -158,6 +158,26 @@ public sealed class KvmEngine : IDisposable
         }
     }
 
+    /// <summary>
+    /// The edges of this PC's screen that lead to another PC right now (in the layout, connected and not paused).
+    /// Where the system can't watch the whole screen (Wayland), only these edges are watched.
+    /// </summary>
+    public IReadOnlyList<Edge> LinkedEdges()
+    {
+        lock (_gate)
+        {
+            if (_suspended)
+            {
+                return [];
+            }
+
+            var layout = _layout();
+            return Enum.GetValues<Edge>()
+                .Where(edge => layout.Neighbor(_localId, edge, IsRoutableLocked) is Guid target && target != _localId && MonitorsOf(target).Count > 0)
+                .ToList();
+        }
+    }
+
     public void Start()
     {
         RefreshDisplays();
@@ -768,7 +788,8 @@ public sealed class KvmEngine : IDisposable
         if (target == _localId)
         {
             _ui.HideCursorHider();
-            _platform.SetCursorPosition(entry);
+            _platform.SetCursorPosition(entry); // first: while the mouse is still held, this says where it goes
+            _hook.Release();
             _lastLocal = entry;
             RaiseCursorArrived();
         }
@@ -819,6 +840,7 @@ public sealed class KvmEngine : IDisposable
     private void ParkLocked()
     {
         _pointerHidden = false; // the parked (controller) pointer uses the same hiding window from here on
+        _hook.Hold(_parkPoint); // first: where the desktop must be asked for the mouse, the pointer stays where it is
         _platform.SetCursorPosition(_parkPoint);
         _ui.ShowCursorHider(_parkPoint);
     }
@@ -854,7 +876,8 @@ public sealed class KvmEngine : IDisposable
         _pointerHidden = false;
         _ui.HideCursorHider();
         var home = InsetFromEdges(_homePoint);
-        _platform.SetCursorPosition(home);
+        _platform.SetCursorPosition(home); // first: while the mouse is still held, this says where it goes
+        _hook.Release();
         _lastLocal = home;
         _lastSwitchTicks = Environment.TickCount64;
         Log.Info("Pointer -> this PC");

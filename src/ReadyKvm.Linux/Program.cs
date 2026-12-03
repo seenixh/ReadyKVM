@@ -91,6 +91,7 @@ internal static class Program
             var ui = new ConsoleBridge(() => host.Settings.Current.ShowNotifications);
             host.Start(ui, clipboard);
             clipboard.Start();
+            WireCapture(host, platform);
 
             // The window ("readykvm gui") shows and changes what the service does through this socket.
             string? updateAvailable = null;
@@ -102,14 +103,17 @@ internal static class Program
             // moment: check the clipboard now rather than at the next once-a-second check.
             var controlGate = new object();
             var wasControlled = false;
+            var wasHere = true;
             host.Engine.StateChanged += () =>
             {
                 bool left;
                 lock (controlGate)
                 {
                     var controlled = host.Engine.ControlledBy != Guid.Empty;
-                    left = wasControlled && !controlled;
+                    var here = host.Engine.IsCursorHere;
+                    left = (wasControlled && !controlled) || (wasHere && !here);
                     wasControlled = controlled;
+                    wasHere = here;
                 }
 
                 if (left)
@@ -173,6 +177,24 @@ internal static class Program
         return 0;
     }
 
+    /// <summary>Tells this PC's mouse and keyboard capture what it needs from the engine and the settings.</summary>
+    private static void WireCapture(ReadyKvmHost host, LinuxPlatform platform)
+    {
+        if (platform.Capture is not { } capture)
+        {
+            return;
+        }
+
+        capture.Context.LinkedEdges = host.Engine.LinkedEdges;
+        capture.Context.BlockCorners = () => host.Settings.Current.BlockCornerSwitching;
+        capture.Context.Enabled = () => host.Settings.Current.ControlOtherPcs;
+        capture.Context.HoldLost = host.Engine.ReturnHome;
+        host.StatusChanged += capture.Refresh;
+        host.LayoutChanged += capture.Refresh;
+        host.Settings.Changed += capture.Refresh;
+        capture.Refresh();
+    }
+
     private static void PrintBanner(ReadyKvmHost host, LinuxPlatform platform, LinuxClipboard clipboard)
     {
         var settings = host.Settings.Current;
@@ -194,6 +216,12 @@ internal static class Program
             text.AppendLine($"  Other PCs can't control this one yet: {problem}");
         }
 
+        if (platform.Capture?.Problem is { } captureProblem && captureProblem != "starting")
+        {
+            text.AppendLine();
+            text.AppendLine($"  This PC's mouse and keyboard can't control other PCs: {captureProblem}");
+        }
+
         if (host.Peers.StartupError is { } error)
         {
             text.AppendLine();
@@ -201,8 +229,9 @@ internal static class Program
         }
 
         text.AppendLine();
-        text.AppendLine("To pair: in Ready KVM on Windows, open Devices, click Pair on this PC, and enter this PC's security key");
-        text.AppendLine($"({(UnderSystemd ? "'readykvm key' shows it" : "shown above")}). Then drag its tile to where this PC sits on your desk.");
+        text.AppendLine("PCs that use this PC's security key connect by themselves. To pair with one that uses another key, open");
+        text.AppendLine("Ready KVM's window (readykvm gui), click Pair on that PC under Devices, and enter its key. Then drag the PCs");
+        text.AppendLine("in the layout to where they sit on your desk.");
         if (!UnderSystemd)
         {
             text.AppendLine("Press Ctrl+C to stop.");
@@ -318,7 +347,8 @@ internal static class Program
         {
             Console.WriteLine(ReadSettings(dataDir, out _).SecurityKey);
             Console.WriteLine();
-            Console.WriteLine("To pair, click Pair on this PC under Devices in Ready KVM on Windows, and enter this key.");
+            Console.WriteLine("PCs that use this key connect by themselves. A PC that uses another key can pair with this one: click");
+            Console.WriteLine("Pair on this PC under Devices in Ready KVM on that PC, and enter this key.");
             Console.WriteLine("'readykvm key XXXX-XXXX-XXXX-XXXX' switches to another PC's key instead.");
             Console.WriteLine("'readykvm key new' makes a new key (PCs paired with the old one then need pairing again).");
             return 0;
@@ -635,7 +665,7 @@ internal static class Program
     private static int Help()
     {
         Console.WriteLine($"""
-            Ready KVM {AppInfo.Version} for Linux: use this PC from your other PCs' mouse and keyboard.
+            Ready KVM {AppInfo.Version} for Linux: one mouse and keyboard for all your PCs, Linux and Windows.
 
             Usage: readykvm [command]
 
@@ -643,7 +673,7 @@ internal static class Program
               gui               Open Ready KVM's window (also in your app menu)
               status            Show this PC's name, key, screen, connected PCs and recent activity
               key               Show the security key
-              key XXXX-XXXX-…   Use another PC's security key (every PC must use the same one)
+              key XXXX-XXXX-…   Use another PC's security key (or pair with it under Devices in the window)
               key new           Make a new security key
               name [NAME]       Show or change the name other PCs see (--reset uses the computer's name)
               screen [SIZE]     Show or set the screen layout, if the pointer lands in the wrong place

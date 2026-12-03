@@ -73,6 +73,38 @@ internal static class KeyMap
     // Only used when a key arrives without a scan code (some apps on Windows inject keys that way).
     private static readonly Dictionary<ushort, (ushort Scan, bool Extended)> FromVirtualKey = BuildVirtualKeyTable();
 
+    // The other way: a key pressed on this PC, as Windows' keyboard hook would report it.
+    private static readonly Dictionary<ushort, (ushort Vk, ushort Scan, bool Extended)> ToWindows = BuildReverseTable();
+
+    /// <summary>
+    /// A key pressed on this PC as a Windows virtual key, scan code and extended flag, or null for a key Windows
+    /// has no code for. <paramref name="keysym"/> is what the key types in the keyboard layout in use, if known:
+    /// letters are named after it (so Z on a German keyboard is sent as Z), everything else after the key's place.
+    /// </summary>
+    public static (ushort Vk, ushort Scan, bool Extended)? FromLinux(ushort code, uint? keysym = null)
+    {
+        if (!ToWindows.TryGetValue(code, out var key))
+        {
+            return null;
+        }
+
+        // XKB keysyms for the Latin letters are their ASCII codes (lower and upper case).
+        if (keysym is >= 'a' and <= 'z')
+        {
+            return key with { Vk = (ushort)(keysym.Value - 'a' + 'A') };
+        }
+
+        if (keysym is >= 'A' and <= 'Z')
+        {
+            return key with { Vk = (ushort)keysym.Value };
+        }
+
+        return key;
+    }
+
+    /// <summary>True for Shift, Ctrl, Alt, the Windows keys and the lock keys (they don't repeat when held).</summary>
+    public static bool IsModifier(ushort code) => code is 29 or 42 or 54 or 56 or 58 or 69 or 70 or 97 or 100 or 125 or 126;
+
     /// <summary>The Linux key code for a key, or 0 if there is none.</summary>
     public static ushort ToLinux(ushort vk, ushort scan, bool extended)
     {
@@ -131,6 +163,74 @@ internal static class KeyMap
         keys.UnionWith(Extended.Values);
         keys.Add(119);
         return keys;
+    }
+
+    private static Dictionary<ushort, (ushort Vk, ushort Scan, bool Extended)> BuildReverseTable()
+    {
+        // Virtual keys by scan code, as the keyboard hook names them: left and right modifiers apart, and the
+        // number pad as digits (Num Lock on).
+        var vkByScan = new Dictionary<(ushort, bool), ushort>();
+        foreach (var (vk, place) in FromVirtualKey.OrderBy(p => p.Key))
+        {
+            vkByScan.TryAdd(place, vk);
+        }
+
+        vkByScan[(0x2A, false)] = 0xA0; // left Shift
+        vkByScan[(0x36, false)] = 0xA1; // right Shift
+        vkByScan[(0x1D, false)] = 0xA2; // left Ctrl
+        vkByScan[(0x1D, true)] = 0xA3;  // right Ctrl
+        vkByScan[(0x38, false)] = 0xA4; // left Alt
+        vkByScan[(0x38, true)] = 0xA5;  // right Alt (AltGr)
+        vkByScan[(0x37, false)] = 0x6A; // number pad *
+        vkByScan[(0x4A, false)] = 0x6D; // number pad -
+        vkByScan[(0x4E, false)] = 0x6B; // number pad +
+        vkByScan[(0x53, false)] = 0x6E; // number pad .
+        vkByScan[(0x1C, true)] = 0x0D;  // number pad Enter
+        vkByScan[(0x35, true)] = 0x6F;  // number pad /
+        ushort[] f13To24 = [0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E, 0x76];
+        for (var i = 0; i < f13To24.Length; i++)
+        {
+            vkByScan[(f13To24[i], false)] = (ushort)(0x7C + i);
+        }
+
+        ushort[] padDigits = [0x52, 0x4F, 0x50, 0x51, 0x4B, 0x4C, 0x4D, 0x47, 0x48, 0x49];
+        for (var i = 0; i < padDigits.Length; i++)
+        {
+            vkByScan[(padDigits[i], false)] = (ushort)(0x60 + i);
+        }
+
+        var table = new Dictionary<ushort, (ushort, ushort, bool)>();
+        void Add(ushort code, ushort scan, bool extended)
+        {
+            if (code != 0 && !table.ContainsKey(code))
+            {
+                table[code] = (vkByScan.GetValueOrDefault((scan, extended)), scan, extended);
+            }
+        }
+
+        // Keys Windows reports with each other's flags, and Print Screen, as its hook does.
+        table[119] = (VkPause, 0x45, false);
+        table[69] = (VkNumLock, 0x45, true);
+        table[99] = (VkSnapshot, 0x37, true);
+        foreach (var (scan, code) in Extended)
+        {
+            Add(code, scan, true);
+        }
+
+        for (ushort scan = 0x01; scan <= 0x58; scan++)
+        {
+            if (scan is <= 0x53 or 0x57 or 0x58)
+            {
+                Add(scan, scan, false);
+            }
+        }
+
+        foreach (var (scan, code) in Base)
+        {
+            Add(code, scan, false);
+        }
+
+        return table;
     }
 
     private static Dictionary<ushort, (ushort, bool)> BuildVirtualKeyTable()

@@ -159,6 +159,12 @@ public sealed class AppSettings
 
     public bool BlockCornerSwitching { get; set; } = true;
 
+    /// <summary>
+    /// Linux: use this PC's own mouse and keyboard to control other PCs (Windows always does). Off, other PCs can
+    /// still control this one.
+    /// </summary>
+    public bool ControlOtherPcs { get; set; } = true;
+
     public bool ShowNotifications { get; set; } = true;
 
     /// <summary>Ask GitHub twice a day whether a newer version exists.</summary>

@@ -33,6 +33,8 @@ internal sealed class WaylandRequest(uint objectId, ushort opcode)
         return this;
     }
 
+    public WaylandRequest Int(int value) => Uint(unchecked((uint)value));
+
     public WaylandRequest String(string value)
     {
         var bytes = Encoding.UTF8.GetBytes(value);
@@ -85,6 +87,26 @@ internal ref struct WaylandArgs
 
         var value = BinaryPrimitives.ReadUInt32LittleEndian(_rest);
         _rest = _rest[4..];
+        return value;
+    }
+
+    public int Int() => unchecked((int)Uint());
+
+    /// <summary>A fixed-point number (24 bits of whole number, 8 of fraction).</summary>
+    public double Fixed() => Int() / 256.0;
+
+    /// <summary>An array argument: its length, then its bytes, padded to a multiple of 4.</summary>
+    public ReadOnlySpan<byte> Array()
+    {
+        var length = (int)Uint();
+        var padded = WaylandRequest.Pad(length);
+        if (length < 0 || padded > _rest.Length)
+        {
+            throw new InvalidDataException("bad array in a Wayland event");
+        }
+
+        var value = _rest[..length];
+        _rest = _rest[padded..];
         return value;
     }
 

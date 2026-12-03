@@ -191,12 +191,23 @@ internal sealed class MainViewModel : ViewModel
     /// <summary>Sends a change; true if the service made it. Otherwise the reason is shown.</summary>
     public async Task<bool> SendAsync(ControlRequest request)
     {
+        if (await TrySendAsync(request) is { } error)
+        {
+            Problem = error;
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>Sends a change; null if the service made it, otherwise why not (for the page to show where it fits).</summary>
+    public async Task<string?> TrySendAsync(ControlRequest request)
+    {
         var response = await _link.SendAsync(request);
         if (response is null)
         {
             Apply(null);
-            Problem = "Ready KVM isn't running in the background, so that couldn't be changed. Start it first.";
-            return false;
+            return "Ready KVM isn't running in the background, so that couldn't be changed. Start it first.";
         }
 
         if (response.Status is { } status)
@@ -204,13 +215,7 @@ internal sealed class MainViewModel : ViewModel
             Apply(status);
         }
 
-        if (response.Error is { } error)
-        {
-            Problem = error;
-            return false;
-        }
-
-        return true;
+        return response.Error;
     }
 
     /// <summary>Changes some of the clipboard, file and notification settings (several quick changes all count).</summary>
@@ -330,7 +335,12 @@ internal sealed class MainViewModel : ViewModel
 
         if (s.Paused)
         {
-            return ("Paused", "Other PCs can't use this PC until you resume.", Tone.Warn);
+            return ("Paused", "Mouse and keyboard sharing is off on this PC until you resume.", Tone.Warn);
+        }
+
+        if (s.PointerOn is { } pointerOn)
+        {
+            return ("Controlling", $"This PC's mouse and keyboard are on {pointerOn}.", Tone.Good);
         }
 
         if (s.InputProblem is not null)

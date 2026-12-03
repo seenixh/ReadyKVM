@@ -1,9 +1,10 @@
 Ready KVM for Linux
 ===================
 
-Lets your Windows PCs running Ready KVM move their mouse onto this PC and type on it, with a shared
-clipboard. Works on Ubuntu, Debian, Arch, SteamOS (desktop mode) and similar 64-bit systems, with X11 or
-Wayland. This PC can't yet control the others with its own mouse and keyboard.
+One mouse and keyboard for all your PCs, Linux and Windows, with a shared clipboard. Push the pointer past
+the edge of this PC's screen and it moves to the PC beside it; other PCs can move onto this one the same way.
+Works on Ubuntu, Debian, Arch, SteamOS (desktop mode) and similar 64-bit systems, with X11 or Wayland
+(KDE Plasma, Sway, Hyprland; on GNOME, choose "GNOME on Xorg" to use this PC's mouse for other PCs).
 
 Install
   sh install.sh
@@ -11,9 +12,9 @@ Install
 Ready KVM is now in your app menu. Open it to see this PC's security key and what Ready KVM is doing
 (or show the key in a terminal: readykvm key).
 
-In Ready KVM on Windows, open Devices, click Pair on this PC and enter that key. Then drag its tile to
-where this PC sits on your desk. Each Windows PC remembers the key it paired with, so you can pair
-several Linux PCs, each with its own key.
+PCs that use the same key connect by themselves. To pair with a PC that uses another key, open Devices in
+Ready KVM on either PC, click Pair on the other PC and enter the key shown on it. Then drag the PCs in the
+layout (under Devices, on any of them) to where they sit on your desk.
 
 Commands
   readykvm gui             open Ready KVM's window (same as the app menu)

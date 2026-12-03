@@ -5,12 +5,13 @@ using ReadyKvm.Core.Platform;
 using ReadyKvm.Core.Trust;
 using ReadyKvm.Linux.Display;
 using ReadyKvm.Linux.Input;
+using ReadyKvm.Linux.Input.Capture;
 
 namespace ReadyKvm.Linux;
 
 /// <summary>
-/// Ready KVM on Linux. Other PCs can control this one through virtual input devices. Using this PC's own mouse
-/// to control other PCs, and trusted-network pairing, aren't available on Linux yet.
+/// Ready KVM on Linux. Other PCs control this one through virtual input devices; this PC's own mouse and keyboard
+/// control other PCs through <see cref="LinuxInputCapture"/>. Trusted-network pairing isn't available on Linux yet.
 /// </summary>
 internal sealed class LinuxPlatform : IPlatform, IDisposable
 {
@@ -21,8 +22,10 @@ internal sealed class LinuxPlatform : IPlatform, IDisposable
     public LinuxPlatform(string? screenOverrideFile)
     {
         _screenOverrideFile = screenOverrideFile;
+        X11Native.InitThreads(); // the X11 capture reads the mouse on its own thread
         _monitors = LinuxDisplays.Detect(screenOverrideFile, out _monitorSource);
         Injector = new LinuxInputInjector(() => ScreenRect.Union(Volatile.Read(ref _monitors)));
+        Injector.Moved += point => Capture?.Core.NoteInjectorMove(point);
     }
 
     public LinuxInputInjector Injector { get; }
@@ -33,7 +36,20 @@ internal sealed class LinuxPlatform : IPlatform, IDisposable
 
     public string MonitorSource => _monitorSource;
 
-    public IInputCapture CreateInputCapture(Func<MouseHookEvent, bool> onMouse, Func<KeyHookEvent, bool> onKey) => new NoInputCapture();
+    /// <summary>This PC's own mouse and keyboard, once the engine has asked for them.</summary>
+    public LinuxInputCapture? Capture { get; private set; }
+
+    public IInputCapture CreateInputCapture(Func<MouseHookEvent, bool> onMouse, Func<KeyHookEvent, bool> onKey)
+    {
+        var context = new CaptureContext
+        {
+            Monitors = GetMonitors,
+            InjectMove = point => Injector.MoveTo(point.X, point.Y),
+        };
+        Capture?.Dispose();
+        Capture = LinuxInputCapture.Create(onMouse, onKey, context);
+        return Capture;
+    }
 
     public IReadOnlyList<ScreenRect> GetMonitors() => Volatile.Read(ref _monitors);
 
@@ -52,13 +68,27 @@ internal sealed class LinuxPlatform : IPlatform, IDisposable
         return changed;
     }
 
-    public ScreenPoint GetCursorPosition() => Injector.Position;
+    public ScreenPoint GetCursorPosition() => Capture?.Core.Position ?? Injector.Position;
 
-    public void SetCursorPosition(ScreenPoint point) => Injector.MoveTo(point.X, point.Y);
+    public void SetCursorPosition(ScreenPoint point)
+    {
+        if (Capture is { } capture)
+        {
+            capture.SetPosition(point);
+        }
+        else
+        {
+            Injector.MoveTo(point.X, point.Y);
+        }
+    }
 
     public IReadOnlyList<NetworkDescriptor> GetConnectedNetworks() => [];
 
     public string? GetForegroundExeName() => null;
 
-    public void Dispose() => Injector.Dispose();
+    public void Dispose()
+    {
+        Capture?.Dispose();
+        Injector.Dispose();
+    }
 }

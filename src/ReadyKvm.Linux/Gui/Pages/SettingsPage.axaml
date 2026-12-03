@@ -43,6 +43,42 @@
         </StackPanel>
       </Border>
 
+      <!-- this PC's mouse and keyboard -->
+      <StackPanel IsVisible="{Binding HasStatus}">
+        <TextBlock Classes="section" Text="Mouse and keyboard" />
+        <Border Classes="card">
+          <StackPanel>
+            <Grid ColumnDefinitions="Auto,*,Auto">
+              <Border Classes="badge">
+                <Path Classes="icon" Data="{StaticResource IconPointer}" />
+              </Border>
+              <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                <TextBlock Classes="cardTitle" Text="Use this PC's mouse and keyboard to control other PCs" />
+                <TextBlock Classes="cardText" Text="{Binding ControlDetail}" />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="2" IsChecked="{Binding ControlOtherPcs}" />
+            </Grid>
+            <Border Classes="divider" />
+            <Grid ColumnDefinitions="*,Auto" Margin="52,0,0,0">
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock Classes="cardTitle" Text="Don't switch PCs in the corners" />
+                <TextBlock Classes="cardText" Text="So the pointer stays put when you reach for a corner (a menu or a close button)." />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" IsChecked="{Binding BlockCorners}" />
+            </Grid>
+            <Border Classes="divider" />
+            <Grid ColumnDefinitions="*,Auto" Margin="52,0,0,0">
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock Classes="cardTitle" Text="Keyboard shortcuts" />
+                <TextBlock Classes="cardText"
+                           Text="Ctrl+Alt+Home brings the pointer back, Ctrl+Alt+F1 to F4 jumps to the first to fourth PC in the layout, and Ctrl+Alt+P pauses or resumes sharing. On Wayland they work while the pointer is on another PC." />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" IsChecked="{Binding Hotkeys}" />
+            </Grid>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+
       <!-- updates -->
       <TextBlock Classes="section" Text="Updates" />
       <Border Classes="card">

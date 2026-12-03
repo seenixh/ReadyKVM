@@ -89,6 +89,9 @@ internal sealed class LinuxInputInjector : IInputInjector, IDisposable
         }
     }
 
+    /// <summary>The pointer was moved (for another PC, or to put it back after coming home).</summary>
+    public event Action<ScreenPoint>? Moved;
+
     public void MoveTo(int x, int y)
     {
         var (ax, ay) = ToAbsolute(_desktopBounds(), x, y);
@@ -98,6 +101,7 @@ internal sealed class LinuxInputInjector : IInputInjector, IDisposable
         }
 
         _pointer?.Send([(Ev.EV_ABS, Ev.ABS_X, ax), (Ev.EV_ABS, Ev.ABS_Y, ay)]);
+        Moved?.Invoke(new ScreenPoint(x, y));
     }
 
     public void Button(MouseButton button, bool down)

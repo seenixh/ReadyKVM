@@ -1,4 +1,7 @@
 using ReadyKvm.Core;
+using ReadyKvm.Core.Geometry;
+using ReadyKvm.Core.Layout;
+using ReadyKvm.Core.Net;
 using ReadyKvm.Core.Security;
 using ReadyKvm.Linux.Clipboard;
 using ReadyKvm.Linux.Display;
@@ -58,6 +61,75 @@ internal sealed class ServiceControl(ReadyKvmHost host, LinuxPlatform platform, 
                 SetScreen(request.Text);
                 break;
 
+            case ControlCommand.Pair:
+                Pair(PeerOf(request), request.Key);
+                break;
+
+            case ControlCommand.Connect:
+                Connect(request.Text, request.Key);
+                break;
+
+            case ControlCommand.Place:
+            {
+                var id = PeerOf(request);
+                if (request.Row is null && request.Column is null)
+                {
+                    // The first free place.
+                    var full = false;
+                    host.UpdateLayout(l => full = !l.Contains(id) && !l.AddToFirstFree(id));
+                    if (full)
+                    {
+                        throw new ArgumentException("The layout is full. Add a row or a column first.");
+                    }
+
+                    break;
+                }
+
+                var (row, column) = (request.Row ?? -1, request.Column ?? -1);
+                host.UpdateLayout(l =>
+                {
+                    if (row < 0 || column < 0 || row >= l.Rows || column >= l.Columns)
+                    {
+                        throw new ArgumentException("That place isn't in the layout.");
+                    }
+
+                    l.Place(id, row, column);
+                });
+                break;
+            }
+
+            case ControlCommand.Unplace:
+            {
+                var id = PeerOf(request);
+                if (id == host.LocalId)
+                {
+                    throw new ArgumentException("This PC stays in the layout.");
+                }
+
+                host.UpdateLayout(l => l.Remove(id));
+                break;
+            }
+
+            case ControlCommand.ResizeLayout:
+            {
+                var rows = request.Row ?? throw new ArgumentException("Say how many rows.");
+                var columns = request.Column ?? throw new ArgumentException("Say how many columns.");
+                if (rows is < 1 or > MachineLayout.MaxRows || columns is < 1 or > MachineLayout.MaxColumns)
+                {
+                    throw new ArgumentException($"The layout can have 1 to {MachineLayout.MaxRows} rows and 1 to {MachineLayout.MaxColumns} columns.");
+                }
+
+                host.UpdateLayout(l => l.Resize(rows, columns));
+                break;
+            }
+
+            case ControlCommand.WrapAround:
+            {
+                var wrap = request.Flag ?? throw new ArgumentException("Say whether to wrap around.");
+                host.UpdateLayout(l => l.WrapAround = wrap);
+                break;
+            }
+
             default:
                 throw new ArgumentException($"Unknown request {request.Command}.");
         }
@@ -87,16 +159,114 @@ internal sealed class ServiceControl(ReadyKvmHost host, LinuxPlatform platform, 
             Paused = host.Status == SharingStatus.PausedByUser,
             ControlledBy = controller == Guid.Empty ? null : host.Peers.Get(controller)?.Name ?? "another PC",
             Peers = host.Peers.Peers
+                .Where(p => p.Id != host.LocalId)
                 .Select(p => new PeerStatus(p.Id, p.Name, p.Address?.ToString(), p.IsConnected, AppInfo.Describe(p),
-                    s.ApprovedPeers.Any(a => a.Id == p.Id) || s.KnownPeers.Any(k => k.Id == p.Id)))
+                    s.ApprovedPeers.Any(a => a.Id == p.Id) || s.KnownPeers.Any(k => k.Id == p.Id))
+                {
+                    CanPair = !p.IsConnected && p.Address is not null && !s.BlockedPeers.Any(b => b.Id == p.Id)
+                        && p.State is not (PeerState.Connecting or PeerState.IdentityMismatch or PeerState.Blocked),
+                    InLayout = host.Layout.Contains(p.Id),
+                })
                 .ToList(),
             Approved = s.ApprovedPeers.Select(a => new ApprovedStatus(a.Id, a.Name, a.ApprovedUtc, a.PairingKey is not null)).ToList(),
             Blocked = s.BlockedPeers.Select(b => new BlockedStatus(b.Id, b.Name)).ToList(),
             Options = new ServiceOptions(
                 s.ShareClipboard, s.ShareClipboardText, s.ShareClipboardImages, s.ShareClipboardFiles, s.MaxClipboardFilesMb,
-                s.DragDropEnabled, s.MaxDragDropMb, s.EffectiveReceivedFolder, s.ShowNotifications, s.CheckForUpdates),
+                s.DragDropEnabled, s.MaxDragDropMb, s.EffectiveReceivedFolder, s.ShowNotifications, s.CheckForUpdates,
+                s.ControlOtherPcs, s.BlockCornerSwitching, s.HotkeysEnabled),
             UpdateAvailable = updateAvailable(),
+            ControlMethod = platform.Capture?.Method,
+            ControlProblem = s.ControlOtherPcs ? platform.Capture?.Problem is { } problem and not "starting" ? problem : null : null,
+            LinkedEdges = host.Engine.LinkedEdges().Select(e => e.ToString().ToLowerInvariant()).ToList(),
+            PointerOn = host.Engine.ActiveMachine == host.LocalId ? null : host.Peers.Get(host.Engine.ActiveMachine)?.Name ?? "another PC",
+            Layout = DescribeLayout(s),
         };
+    }
+
+    /// <summary>The layout grid, as the window draws it.</summary>
+    private LayoutStatus DescribeLayout(Core.Settings.AppSettings s)
+    {
+        var layout = host.Layout;
+        var active = host.Engine.ActiveMachine;
+        var controlledBy = host.Engine.ControlledBy;
+        var cells = new List<LayoutCell>();
+        for (var row = 0; row < layout.Rows; row++)
+        {
+            for (var column = 0; column < layout.Columns; column++)
+            {
+                var id = layout[row, column];
+                if (id == Guid.Empty)
+                {
+                    cells.Add(new LayoutCell(row, column, null, string.Empty, string.Empty, "empty", false, false));
+                    continue;
+                }
+
+                if (id == host.LocalId)
+                {
+                    var detail = controlledBy != Guid.Empty ? $"Used from {host.Peers.Get(controlledBy)?.Name ?? "another PC"}"
+                        : host.Engine.IsSuspended ? "Sharing paused"
+                        : Displays(host.Engine.LocalMonitors.Count);
+                    cells.Add(new LayoutCell(row, column, id, s.MachineName, detail, host.Engine.IsSuspended ? "paused" : "self", true, active == id));
+                    continue;
+                }
+
+                var peer = host.Peers.Get(id);
+                var name = peer?.Name ?? s.KnownPeers.FirstOrDefault(k => k.Id == id)?.Name ?? "Unknown PC";
+                var (kind, text) = peer switch
+                {
+                    { IsConnected: true, Suspended: true } => ("paused", peer.SuspendReason ?? "Paused"),
+                    { IsConnected: true } => ("online", Displays(peer.Monitors.Count)),
+                    { State: PeerState.KeyMismatch } => ("offline", "Key doesn't match"),
+                    _ => ("offline", "Offline"),
+                };
+                cells.Add(new LayoutCell(row, column, id, name, text, kind, false, active == id));
+            }
+        }
+
+        return new LayoutStatus(layout.Rows, layout.Columns, layout.WrapAround, cells);
+    }
+
+    private static string Displays(int count) => count == 1 ? "1 display" : $"{count} displays";
+
+    /// <summary>Pairs with a PC that uses another security key: this PC keeps its own, and other pairings stay.</summary>
+    private void Pair(Guid id, string? key)
+    {
+        if (string.IsNullOrWhiteSpace(key) || !SecurityKey.IsValid(key))
+        {
+            throw new ArgumentException($"Enter the key shown on that PC (at least {SecurityKey.MinimumLength} letters and digits).");
+        }
+
+        var peer = host.Peers.Get(id) ?? throw new ArgumentException("That PC isn't on the network now.");
+        if (peer.Address is null)
+        {
+            throw new ArgumentException("That PC's address isn't known yet. Try again in a few seconds.");
+        }
+
+        Wait(host.Peers.ConnectManualAsync($"{peer.Address}:{peer.Port}", key));
+    }
+
+    private void Connect(string? address, string? key)
+    {
+        if (string.IsNullOrWhiteSpace(address))
+        {
+            throw new ArgumentException("Enter the other PC's address or name.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(key) && !SecurityKey.IsValid(key))
+        {
+            throw new ArgumentException($"A security key needs at least {SecurityKey.MinimumLength} letters or digits.");
+        }
+
+        Wait(host.Peers.ConnectManualAsync(address, string.IsNullOrWhiteSpace(key) ? null : key));
+    }
+
+    /// <summary>Waits a few seconds for a connection: the window shows how it went either way (the PC's state).</summary>
+    private static void Wait(Task<string?> connecting)
+    {
+        if (connecting.Wait(TimeSpan.FromSeconds(4)) && connecting.Result is { } error)
+        {
+            throw new InvalidOperationException(error);
+        }
     }
 
     private static Guid PeerOf(ControlRequest request) => request.Peer ?? throw new ArgumentException("No PC was given.");
@@ -123,6 +293,9 @@ internal sealed class ServiceControl(ReadyKvmHost host, LinuxPlatform platform, 
             s.ReceivedFilesFolder = folder is null || folder == new Core.Settings.AppSettings().EffectiveReceivedFolder ? null : folder;
             s.ShowNotifications = o.ShowNotifications;
             s.CheckForUpdates = o.CheckForUpdates;
+            s.ControlOtherPcs = o.ControlOtherPcs;
+            s.BlockCornerSwitching = o.BlockCorners;
+            s.HotkeysEnabled = o.Hotkeys;
         });
     }
 

@@ -3,7 +3,10 @@ using ReadyKvm.Linux.Control;
 
 namespace ReadyKvm.Linux.Gui.ViewModels;
 
-/// <summary>The Settings page: starting at login, notifications, updates, the screen layout, and recent activity.</summary>
+/// <summary>
+/// The Settings page: starting at login, notifications, this PC's mouse and keyboard, updates, the screen layout,
+/// and recent activity.
+/// </summary>
 internal sealed class SettingsViewModel : ViewModel
 {
     private const int ActivityLines = 14;
@@ -74,6 +77,34 @@ internal sealed class SettingsViewModel : ViewModel
         get => _shown?.CheckForUpdates ?? false;
         set => Change(o => o with { CheckForUpdates = value });
     }
+
+    // ---- this PC's mouse and keyboard ----------------------------------------------------------------------
+
+    public bool ControlOtherPcs
+    {
+        get => _shown?.ControlOtherPcs ?? false;
+        set => Change(o => o with { ControlOtherPcs = value });
+    }
+
+    public bool BlockCorners
+    {
+        get => _shown?.BlockCorners ?? false;
+        set => Change(o => o with { BlockCorners = value });
+    }
+
+    public bool Hotkeys
+    {
+        get => _shown?.Hotkeys ?? false;
+        set => Change(o => o with { Hotkeys = value });
+    }
+
+    /// <summary>How this PC's mouse and keyboard reach other PCs, or why they can't.</summary>
+    public string ControlDetail => _status switch
+    {
+        { ControlProblem: { } problem } => $"They can't now: {problem}",
+        { ControlMethod: { } method } => $"Push the pointer past the edge of the screen that has another PC beside it in the layout (under Devices). Works through {method}.",
+        _ => "Push the pointer past the edge of the screen that has another PC beside it in the layout (under Devices).",
+    };
 
     // ---- updates -------------------------------------------------------------------------------------------
 

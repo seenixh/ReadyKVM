@@ -27,6 +27,19 @@
           <SolidColorBrush x:Key="NoteBackground" Color="#FBF6E6" />
           <SolidColorBrush x:Key="NoteBorder" Color="#EADDB2" />
           <SolidColorBrush x:Key="WellBackground" Color="#F4F2ED" />
+          <!-- layout tiles -->
+          <LinearGradientBrush x:Key="TileSelfScreen" StartPoint="0%,0%" EndPoint="100%,100%">
+            <GradientStop Color="#C29B2F" Offset="0" />
+            <GradientStop Color="#8F7120" Offset="1" />
+          </LinearGradientBrush>
+          <LinearGradientBrush x:Key="TilePeerScreen" StartPoint="0%,0%" EndPoint="100%,100%">
+            <GradientStop Color="#34425C" Offset="0" />
+            <GradientStop Color="#536890" Offset="1" />
+          </LinearGradientBrush>
+          <SolidColorBrush x:Key="TileIdleScreen" Color="#DAD6CD" />
+          <SolidColorBrush x:Key="TileBackground" Color="#FBFAF7" />
+          <SolidColorBrush x:Key="TileEmptyStroke" Color="#C9C4B8" />
+          <SolidColorBrush x:Key="DropTarget" Color="#F3E9CB" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="Dark">
           <SolidColorBrush x:Key="PageBackground" Color="#1C1B19" />
@@ -47,6 +60,18 @@
           <SolidColorBrush x:Key="NoteBackground" Color="#2D2818" />
           <SolidColorBrush x:Key="NoteBorder" Color="#4A4123" />
           <SolidColorBrush x:Key="WellBackground" Color="#1E1D1A" />
+          <LinearGradientBrush x:Key="TileSelfScreen" StartPoint="0%,0%" EndPoint="100%,100%">
+            <GradientStop Color="#D4AF37" Offset="0" />
+            <GradientStop Color="#8F7120" Offset="1" />
+          </LinearGradientBrush>
+          <LinearGradientBrush x:Key="TilePeerScreen" StartPoint="0%,0%" EndPoint="100%,100%">
+            <GradientStop Color="#2E3A52" Offset="0" />
+            <GradientStop Color="#4A6088" Offset="1" />
+          </LinearGradientBrush>
+          <SolidColorBrush x:Key="TileIdleScreen" Color="#3B3934" />
+          <SolidColorBrush x:Key="TileBackground" Color="#2C2B27" />
+          <SolidColorBrush x:Key="TileEmptyStroke" Color="#4D4A43" />
+          <SolidColorBrush x:Key="DropTarget" Color="#3A3220" />
         </ResourceDictionary>
       </ResourceDictionary.ThemeDictionaries>
 
@@ -65,6 +90,10 @@
       <StreamGeometry x:Key="IconBlocked">M21,12 A9,9 0 1 1 3,12 A9,9 0 1 1 21,12 Z M5.7,5.7 L18.3,18.3</StreamGeometry>
       <StreamGeometry x:Key="IconWarning">M12,3.8 L21.2,19.5 H2.8 Z M12,9.8 V14.2 M12,16.9 V17.1</StreamGeometry>
       <StreamGeometry x:Key="IconPower">M12,3.5 V11 M7,6.6 A7.2,7.2 0 1 0 17,6.6</StreamGeometry>
+      <StreamGeometry x:Key="IconClose">M7,7 L17,17 M17,7 L7,17</StreamGeometry>
+      <StreamGeometry x:Key="IconPlus">M12,6 V18 M6,12 H18</StreamGeometry>
+      <StreamGeometry x:Key="IconMinus">M6,11.99 H18 V12.01 H6 Z</StreamGeometry>
+      <StreamGeometry x:Key="IconKeyboard">M3,6.5 H21 V17.5 H3 Z M6.5,10 H7 M10,10 H10.5 M13.5,10 H14 M17,10 H17.5 M8,14 H16</StreamGeometry>
     </ResourceDictionary>
   </Application.Resources>
 

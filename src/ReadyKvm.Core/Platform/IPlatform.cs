@@ -74,6 +74,20 @@ public interface IInputCapture
     void Start();
 
     void Stop();
+
+    /// <summary>
+    /// The pointer moved on to another PC and was parked at <paramref name="park"/>: from now on, this PC's mouse
+    /// and keyboard drive that PC only. Windows' hooks already block what they report, so they ignore this; on
+    /// Linux the desktop has to be asked to hand over the mouse and keyboard.
+    /// </summary>
+    void Hold(ScreenPoint park)
+    {
+    }
+
+    /// <summary>The pointer is back on this PC: give the mouse and keyboard back to the desktop.</summary>
+    void Release()
+    {
+    }
 }
 
 /// <summary>Encrypts secrets at rest (Windows: DPAPI for the current user).</summary>

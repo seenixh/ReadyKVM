@@ -13,8 +13,9 @@ Windows 11 (Fluent) interface and three additions:
 - **Clipboard and file sharing.** Copy and paste text, formatted text, images and files between PCs,
   or drag files across the screen edge.
 
-Linux PCs can join too (Ubuntu, Debian, Arch, SteamOS desktop mode and similar): your Windows PCs' mouse
-and keyboard can move onto them. See [Linux](#linux).
+Linux PCs can join too (Ubuntu, Debian, Arch, SteamOS desktop mode and similar). Their own mouse and keyboard
+can control your other PCs, Windows or Linux, and other PCs can control them; a setup of only Linux PCs
+works too. See [Linux](#linux).
 
 ## Features
 
@@ -36,8 +37,10 @@ and keyboard can move onto them. See [Linux](#linux).
 
 ## Linux
 
-Your Windows PCs can also control Linux PCs: Ubuntu, Debian, Arch, Fedora, SteamOS (desktop mode) and
-similar 64-bit (x86_64) systems, on X11 or Wayland.
+Ready KVM also runs on Linux: Ubuntu, Debian, Arch, Fedora, SteamOS (desktop mode) and similar 64-bit
+(x86_64) systems, on X11 or Wayland. A Linux PC works like a Windows one: its mouse and keyboard can move onto
+your other PCs, theirs can move onto it, and the clipboard is shared. It works with Windows PCs, with other
+Linux PCs, or both.
 
 **Install.** Download `ReadyKVM-<version>-linux-x64.tar.gz` from the
 [latest release](https://github.com/seenixh/ReadyKVM/releases/latest), then in a terminal:
@@ -58,17 +61,43 @@ The installer runs as your user, so it also works on SteamOS's read-only system.
 - suggests `xclip` on X11 and GNOME desktops if no clipboard tool is installed. Other Wayland desktops, such
   as KDE Plasma (SteamOS's too), Sway and Hyprland, need nothing extra.
 
-**Pair.** Open Ready KVM from the app menu (or run `readykvm key`) to see the Linux PC's security key. In Ready KVM on Windows, open
-*Devices*, click *Pair* on the Linux PC and enter that key. Windows remembers the key for that PC only, so
-you can pair several Linux PCs, each with its own key. Then drag the Linux PC's tile to where it sits on
-your desk. If you turned on Ubuntu's firewall, allow
-Ready KVM with `sudo ufw allow 51900/tcp && sudo ufw allow 51901/udp`.
+**Pair.** PCs that use the same security key connect by themselves. To pair with a PC that uses another key,
+open Ready KVM's window on either PC, go to *Devices*, click *Pair* on the other PC and enter the key Ready
+KVM shows on it (under *Security*, or `readykvm key` in a terminal). Each PC remembers the key for that PC
+only, so you can pair several PCs, each with its own key, and nobody's key changes. A PC that isn't listed
+(another network, or one that hides from broadcasts) can be added with *Connect by address*. If you turned
+on Ubuntu's firewall, allow Ready KVM with `sudo ufw allow 51900/tcp && sudo ufw allow 51901/udp`.
+
+**Arrange.** *Devices* shows the layout every PC shares: drag each PC's tile to where it sits on your desk
+(or click a tile, then its new place), add or remove rows and columns, and turn on wrap-around. Changes reach
+the other PCs straight away, Windows ones included.
+
+**Use this PC's mouse and keyboard.** Push the pointer past the screen edge that has another PC beside it in
+the layout, and the mouse and keyboard move there; push past the other PC's edge to come back, or press
+`Ctrl+Alt+Home`. `Ctrl+Alt+F1…F4` and `Ctrl+Alt+P` work as on Windows. How Ready KVM sees the pointer
+depends on the desktop:
+
+- **Wayland** (KDE Plasma, including SteamOS's desktop mode, Sway, Hyprland and other wlroots desktops):
+  Ready KVM places an invisible strip one pixel thin along each screen edge that leads to another PC, as
+  panels do, clear of the corners unless you allow switching there. When the pointer reaches it, the pointer
+  is locked in place and hidden there, and its movement, the buttons, the wheel and the keyboard go to the
+  other PC until it comes back. The desktop's own shortcuts (such as Alt+Tab) go to the other PC too, where
+  the desktop allows that.
+- **X11**: Ready KVM watches the pointer and keyboard (XInput 2) and takes them while the pointer is on
+  another PC.
+- **GNOME on Wayland** doesn't let apps take the mouse at the screen's edge. Choose *GNOME on Xorg* when you
+  log in (the cog on the login screen) to use the mouse and keyboard there; other PCs can still control a
+  GNOME PC either way.
+
+*Settings → Mouse and keyboard* turns this off, and sets whether the corners switch PCs and whether the
+shortcuts work. Letters follow your keyboard layout (an AZERTY A arrives as A); other keys are sent by their
+place on the keyboard, so the receiving PC's layout decides what they type.
 
 **The window.** Ready KVM in the app menu (`readykvm gui`) shows what Ready KVM is doing and changes its
-settings, much like the Windows app: *Devices* (this PC's name, address and screen, and the other PCs),
-*Clipboard & files* (what's shared, size limits, where received files go), *Security* (the key, paired and
-blocked PCs) and *Settings* (starting at login, notifications, updates, the screen layout and recent
-activity). It follows the desktop's light or dark mode. The window is only a view: Ready KVM keeps running in
+settings, much like the Windows app: *Devices* (the layout, this PC's name, address and screen, and the
+other PCs, with pairing), *Clipboard & files* (what's shared, size limits, where received files go),
+*Security* (the key, paired and blocked PCs) and *Settings* (starting at login, notifications, this PC's
+mouse and keyboard, updates, the screen layout and recent activity). It follows the desktop's light or dark mode. The window is only a view: Ready KVM keeps running in
 the background while it's closed, and it talks to the background service over a socket in
 `~/.config/readykvm` that only your user can open.
 
@@ -98,7 +127,7 @@ says) and a keyboard. The desktop treats them as hardware, so they work on X11 a
 screen. Keys are sent as physical key positions, so the Linux PC applies its own keyboard layout. The
 screen layout comes from the X server (Xwayland on Wayland desktops), else from the kernel.
 
-**What works:** pointer, buttons, scrolling and keys; the clipboard both ways, with text, images and copied
+**What works:** controlling other PCs and being controlled: pointer, buttons, scrolling and keys; the clipboard both ways, with text, images and copied
 files (files paste in the file manager); files dragged onto the Linux PC are saved to `~/Downloads/Ready KVM`.
 On Wayland desktops that let background apps use the clipboard (KDE Plasma and SteamOS, Sway, Hyprland),
 Ready KVM uses it directly through Wayland's data-control protocol and needs no other program. GNOME doesn't
@@ -108,8 +137,12 @@ clipboard holds, or why it can't be read.
 
 **Not yet:**
 
-- A Linux PC can't control other PCs, and using its own mouse doesn't take control back. Move the pointer
-  back from the Windows PC, or press `Ctrl+Alt+Home` there.
+- While another PC controls a Linux PC, using the Linux PC's own mouse takes control back only on X11, or on
+  Wayland when it reaches a watched edge. Otherwise move the pointer back from the other PC, or press
+  `Ctrl+Alt+Home` there.
+- On Wayland, the shortcuts work while the pointer is on another PC, and crossing an edge with a mouse button
+  held down doesn't switch PCs (so no dragging files across from Linux).
+- On X11, the shortcuts also reach the app you're using on the Linux PC.
 - Pairing uses the security key only; trusted-network pairing isn't available on Linux.
 - No drag & drop from Linux.
 - The window needs an X11 display (Xwayland on Wayland desktops, which they all include).
@@ -231,9 +264,11 @@ src/ReadyKvm.Windows   Windows platform: low-level hooks (WH_MOUSE_LL / WH_KEYBO
                        monitors, DPAPI, network profiles (Network List Manager), lock screen helper
 src/ReadyKvm.App       WPF app: Fluent UI, tray icon, clipboard access, overlay windows
 src/ReadyKvm.Linux     the readykvm command: uinput virtual devices, key mapping, XRandR monitors, Wayland clipboard,
+                       this PC's own mouse and keyboard (Input/Capture: Wayland edge strips, X11 XInput 2),
                        the control socket, the updater, and the window (Avalonia, in Gui/)
 linux/                 Linux installer, systemd user service, app menu entry and package script
-tests/ReadyKvm.Core.Tests  202 unit and loopback integration tests (the Linux window's pages are drawn off-screen)
+tests/ReadyKvm.Core.Tests  236 unit and loopback integration tests (the Linux window's pages are drawn off-screen,
+                       and the Wayland edge capture runs against a pretend Wayland desktop)
 ```
 
 **Controller model.** Whichever PC has the physical mouse and keyboard you're using is the controller.
@@ -292,8 +327,9 @@ as SYSTEM.
   PCs, the drag & drop handoff and clipboard sync between machines still need testing on two or
   more PCs.
 - **The Linux version is new.** It has connected, paired and shared text, pictures and files both ways on
-  SteamOS and an Ubuntu virtual machine, but is otherwise lightly tested. Its window and updater (0.6.0) have
-  been tested off-screen on Windows only so far. See [Linux](#linux) for what it can't do yet.
+  SteamOS and an Ubuntu virtual machine, but is otherwise lightly tested. Controlling other PCs from Linux
+  (0.7.0) has been tested against a pretend Wayland desktop and with simulated X11 input only so far. See
+  [Linux](#linux) for what it can't do yet.
 - With the installer's lock screen helper, a locked PC's lock screen can be used from your other PCs. These
   still can't be operated remotely:
   - UAC (administrator permission) prompts, which are left out on purpose;

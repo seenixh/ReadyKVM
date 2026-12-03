@@ -50,6 +50,24 @@ internal enum ControlCommand
 
     /// <summary>Text: the screen layout ("1920x1080", "2560x1440+0+0 1920x1080+2560+0"), or null to detect it.</summary>
     SetScreen,
+
+    /// <summary>Peer and Key: pair with a PC that uses another security key (this PC keeps its own).</summary>
+    Pair,
+
+    /// <summary>Text: connect to a PC by its address ("192.168.1.20" or "name:port"), with Key if it uses another one.</summary>
+    Connect,
+
+    /// <summary>Peer, Row and Column: put a PC (this one too) in that place of the layout (no place: the first free one).</summary>
+    Place,
+
+    /// <summary>Peer: take a PC out of the layout.</summary>
+    Unplace,
+
+    /// <summary>Row and Column: the layout's new number of rows and columns.</summary>
+    ResizeLayout,
+
+    /// <summary>Flag: whether the pointer wraps around from the last PC to the first.</summary>
+    WrapAround,
 }
 
 internal sealed record ControlRequest(ControlCommand Command)
@@ -61,6 +79,13 @@ internal sealed record ControlRequest(ControlCommand Command)
     public bool? Flag { get; init; }
 
     public ServiceOptions? Options { get; init; }
+
+    /// <summary>A security key (for <see cref="ControlCommand.Pair"/> and <see cref="ControlCommand.Connect"/>).</summary>
+    public string? Key { get; init; }
+
+    public int? Row { get; init; }
+
+    public int? Column { get; init; }
 }
 
 /// <summary>The answer: the status after the request was carried out, or why it couldn't be.</summary>
@@ -77,7 +102,10 @@ internal sealed record ServiceOptions(
     int MaxDragDropMb,
     string? ReceivedFilesFolder,
     bool ShowNotifications,
-    bool CheckForUpdates);
+    bool CheckForUpdates,
+    bool ControlOtherPcs = true,
+    bool BlockCorners = true,
+    bool Hotkeys = true);
 
 /// <summary>Everything the window shows about the running service.</summary>
 internal sealed record ServiceStatus
@@ -129,9 +157,35 @@ internal sealed record ServiceStatus
 
     /// <summary>A newer version the service found on GitHub (it checks twice a day when allowed).</summary>
     public string? UpdateAvailable { get; init; }
+
+    /// <summary>How this PC's mouse and keyboard are read ("Wayland", "X11"), or null if they can't be.</summary>
+    public string? ControlMethod { get; init; }
+
+    /// <summary>Why this PC's mouse and keyboard can't control other PCs, if they can't (and it's turned on).</summary>
+    public string? ControlProblem { get; init; }
+
+    /// <summary>The edges of this PC's screen that lead to other PCs now.</summary>
+    public IReadOnlyList<string> LinkedEdges { get; init; } = [];
+
+    /// <summary>The PC the pointer is on now, if it isn't this one.</summary>
+    public string? PointerOn { get; init; }
+
+    public LayoutStatus? Layout { get; init; }
 }
 
-internal sealed record PeerStatus(Guid Id, string Name, string? Address, bool Connected, string Description, bool Known);
+internal sealed record PeerStatus(Guid Id, string Name, string? Address, bool Connected, string Description, bool Known)
+{
+    /// <summary>It can be paired with its security key now.</summary>
+    public bool CanPair { get; init; }
+
+    public bool InLayout { get; init; }
+}
+
+/// <summary>Where the PCs sit, as a grid shared by every PC.</summary>
+internal sealed record LayoutStatus(int Rows, int Columns, bool WrapAround, IReadOnlyList<LayoutCell> Cells);
+
+/// <summary>One place in the layout: empty (no Id) or a PC.</summary>
+internal sealed record LayoutCell(int Row, int Column, Guid? Id, string Name, string Detail, string Kind, bool IsSelf, bool HasPointer);
 
 internal sealed record ApprovedStatus(Guid Id, string Name, DateTime ApprovedUtc, bool OwnKey);
 

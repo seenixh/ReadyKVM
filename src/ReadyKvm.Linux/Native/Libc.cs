@@ -80,6 +80,18 @@ internal static unsafe class Libc
     [DllImport("libc")]
     public static extern uint getuid();
 
+    public const uint MFD_CLOEXEC = 0x1;
+
+    /// <summary>A file that lives in memory only (for pictures shared with the desktop).</summary>
+    [DllImport("libc", SetLastError = true)]
+    public static extern int memfd_create([MarshalAs(UnmanagedType.LPUTF8Str)] string name, uint flags);
+
+    [DllImport("libc", SetLastError = true)]
+    public static extern int ftruncate(int fd, long length);
+
+    [DllImport("libc", SetLastError = true)]
+    public static extern nint pread(int fd, void* buffer, nuint count, long offset);
+
     public static string Describe(int errno) => errno switch
     {
         ENOENT => "it doesn't exist",

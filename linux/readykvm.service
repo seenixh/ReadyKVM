@@ -1,5 +1,5 @@
 [Unit]
-Description=Ready KVM (lets your other PCs use this PC with their mouse and keyboard)
+Description=Ready KVM (one mouse and keyboard for all your PCs)
 Documentation=https://github.com/seenixh/ReadyKVM
 After=graphical-session.target
 PartOf=graphical-session.target

@@ -2,7 +2,7 @@
 Type=Application
 Name=Ready KVM
 GenericName=Keyboard and mouse sharing
-Comment=Use this PC with your other PCs' mouse and keyboard, and share the clipboard
+Comment=Use one mouse and keyboard across your PCs, and share the clipboard
 Exec="@BIN@" gui
 Icon=readykvm
 Terminal=false
