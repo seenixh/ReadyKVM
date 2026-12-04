@@ -1,6 +1,7 @@
 <UserControl x:Class="ReadyKvm.App.Views.SecurityView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:ReadyKvm.App.Views">
     <StackPanel>
         <TextBlock Text="Network &amp; security" Style="{StaticResource PageTitle}" />
         <TextBlock Style="{StaticResource PageSubtitle}"
@@ -170,7 +171,7 @@
                                Text="Use the key shown on another PC here too, so they share one key. To pair just one PC, use Pair on the Devices page instead." />
                 </StackPanel>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBox Width="230" FontFamily="Consolas" CharacterCasing="Upper" Text="{Binding NewKey, UpdateSourceTrigger=PropertyChanged}" />
+                    <TextBox Width="230" FontFamily="Consolas" views:KeyEntry.IsKey="True" Text="{Binding NewKey, UpdateSourceTrigger=PropertyChanged}" />
                     <Button Content="Use this key" Margin="8,0,0,0" Style="{DynamicResource AccentButtonStyle}" Command="{Binding ApplyKeyCommand}" />
                 </StackPanel>
             </Grid>

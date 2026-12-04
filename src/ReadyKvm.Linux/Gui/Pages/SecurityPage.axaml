@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:ReadyKvm.Linux.Gui.ViewModels"
+             xmlns:gui="using:ReadyKvm.Linux.Gui"
              x:Class="ReadyKvm.Linux.Gui.Pages.SecurityPage"
              x:DataType="vm:SecurityViewModel">
   <ScrollViewer HorizontalScrollBarVisibility="Disabled">
@@ -58,7 +59,7 @@
               <TextBlock Classes="cardText"
                          Text="Enter the key shown on another PC so they share one key. To pair with one PC instead, click Pair on it under Devices." />
               <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,12,0,0">
-                <TextBox Classes="mono" Text="{Binding OtherKey}" Width="300" PlaceholderText="XXXX-XXXX-XXXX-XXXX" />
+                <TextBox Classes="mono" Text="{Binding OtherKey}" Width="300" PlaceholderText="XXXX-XXXX-XXXX-XXXX" gui:KeyEntry.IsKey="True" />
                 <Button Classes="accent" Content="Use this key" Command="{Binding UseKeyCommand}" />
               </StackPanel>
             </StackPanel>

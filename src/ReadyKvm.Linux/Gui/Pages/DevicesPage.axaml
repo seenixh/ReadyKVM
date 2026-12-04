@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:ReadyKvm.Linux.Gui.ViewModels"
+             xmlns:gui="using:ReadyKvm.Linux.Gui"
              x:Class="ReadyKvm.Linux.Gui.Pages.DevicesPage"
              x:DataType="vm:DevicesViewModel">
   <ScrollViewer HorizontalScrollBarVisibility="Disabled">
@@ -237,7 +238,7 @@
                   <StackPanel Spacing="8">
                     <TextBlock Text="{Binding PairPrompt}" TextWrapping="Wrap" FontSize="12.5" />
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                      <TextBox Classes="mono" Text="{Binding PairKey}" Width="230" PlaceholderText="XXXX-XXXX-XXXX-XXXX" />
+                      <TextBox Classes="mono" Text="{Binding PairKey}" Width="230" PlaceholderText="XXXX-XXXX-XXXX-XXXX" gui:KeyEntry.IsKey="True" />
                       <Button Classes="accent" Content="Pair" Command="{Binding PairCommand}" IsDefault="True" />
                       <Button Content="Cancel" Command="{Binding CancelPairCommand}" />
                     </StackPanel>
@@ -278,7 +279,8 @@
                      Text="For a PC that isn't listed (on another network, or where the network hides it). Ready KVM on that PC shows its address under Devices." />
           <WrapPanel Margin="0,10,0,0">
             <TextBox Text="{Binding ConnectAddress}" Width="220" Margin="0,0,8,6" PlaceholderText="192.168.1.20 or its name" />
-            <TextBox Classes="mono" Text="{Binding ConnectKey}" Width="250" Margin="0,0,8,6" PlaceholderText="Its key, if it uses another" />
+            <TextBox Classes="mono" Text="{Binding ConnectKey}" Width="250" Margin="0,0,8,6" PlaceholderText="Its key, if it uses another"
+                     gui:KeyEntry.IsKey="True" />
             <Button Content="Connect" Command="{Binding ConnectCommand}" Margin="0,0,0,6" />
           </WrapPanel>
           <TextBlock Classes="cardText" Text="{Binding ConnectMessage}" IsVisible="{Binding HasConnectMessage}"

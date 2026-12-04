@@ -1,7 +1,7 @@
 # Ready KVM
 
-> **Ideal for Windows and Steam Deck users:** share one keyboard and mouse between your Windows PCs and
-> your Steam Deck (in desktop mode).
+- **Ideal for Windows and Steam Deck users:** share one keyboard and mouse between your Windows PCs and
+  your Steam Deck (in desktop mode).
 
 **[Download the latest installer](https://github.com/seenixh/ReadyKVM/releases/latest)**
 
@@ -20,6 +20,17 @@ Linux PCs can join too (Ubuntu, Debian, Arch, SteamOS desktop mode and similar).
 can control your other PCs, Windows or Linux, and other PCs can control them; a setup of only Linux PCs
 works too. See [Linux](#linux).
 
+## Screenshots
+
+**Windows.** The *Devices* page on a gaming PC with a work laptop to its left and a Steam Deck to its right.
+Drag the PCs into the places they sit on your desk.
+
+![Ready KVM's Devices page on Windows: three PCs side by side in the layout, and the two other PCs connected](docs/images/devices-windows.png)
+
+**Linux (Steam Deck).** The same desk from the Steam Deck: the Linux window has the same layout and controls.
+
+![Ready KVM's Devices page on Linux: the same three PCs in the layout, this PC's details and the other PCs](docs/images/devices-linux.png)
+
 ## Features
 
 | Area | What it does |
@@ -32,7 +43,7 @@ works too. See [Linux](#linux).
 | Trusted network | When it's on, PCs on a trusted network that also have it on find each other without a key. Only networks Windows treats as **Private** can be trusted. Ready KVM identifies networks by their Windows network profile. |
 | Approval | A new PC arriving over the trusted network must be approved on each PC once. Both PCs show the same 6-digit code. Approved PCs are listed under *Network & security* and can be removed. |
 | Identity keys | Each PC has its own identity key and proves it on every connection. An approved PC can't be impersonated by a device that copies its name or ID. |
-| Security key | The default pairing method. Each PC has a key, and *Pair* on *Devices* takes the other PC's key. This PC remembers that key for that PC only, so PCs with different keys can all be paired, and its own key doesn't change. Keys are stored encrypted with Windows DPAPI. |
+| Security key | The default pairing method. Each PC has a key, and *Pair* on *Devices* takes the other PC's key. This PC remembers that key for that PC only, so PCs with different keys can all be paired, and its own key doesn't change. When you type a key, the capitals and dashes are put in for you. Keys are stored encrypted with Windows DPAPI. |
 | Auto-disable | Each rule triggers *while running* or *while focused*. While paused, Ready KVM removes its input hooks on that PC, which helps with anti-cheat, and the other PCs skip it. |
 | Updates | Twice a day, and from *Settings → Check for updates*, Ready KVM asks GitHub for the latest release. Nothing about you or your PCs is sent. When a newer version exists, *Download and install* fetches the installer from this repository's releases, checks its SHA-256 against the one GitHub publishes, and runs it quietly: Windows asks for permission, the installer shows only its progress and keeps the choices made at the last install, and Ready KVM closes and starts again. |
 | Lock screen | When a PC is locked, your other PCs can still move to it and type on its lock screen, for example to enter your PIN. This needs the small *Ready KVM lock screen helper* service, which the installer adds. *Settings* turns it off and on. |
@@ -283,7 +294,9 @@ src/ReadyKvm.Linux     the readykvm command: uinput virtual devices, key mapping
                        capture portal with an EI receiver, X11 XInput 2),
                        the control socket, the updater, and the window (Avalonia, in Gui/)
 linux/                 Linux installer, systemd user service, app menu entry and package script
-tests/ReadyKvm.Core.Tests  258 unit and loopback integration tests (the Linux window's pages are drawn off-screen,
+docs/images/           the screenshots in this README (the Linux one is drawn by the tests, with
+                       READYKVM_SCREENSHOTS set: devices-readme.png)
+tests/ReadyKvm.Core.Tests  260 unit and loopback integration tests (the Linux window's pages are drawn off-screen,
                        the Wayland edge capture runs against a pretend Wayland desktop, and the GNOME capture
                        against a pretend input capture portal and EI server)
 ```

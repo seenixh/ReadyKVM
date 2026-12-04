@@ -59,6 +59,21 @@ public static class SecurityKey
         return sb.ToString();
     }
 
+    /// <summary>
+    /// Formats a key while it's being typed (or pasted): upper case, with a dash after every four letters or digits,
+    /// so the dashes never need typing. Returns the new text and where the caret goes: after the same letter or digit
+    /// it was after, so typing, deleting and editing in the middle all feel normal.
+    /// </summary>
+    public static (string Text, int Caret) FormatWhileTyping(string? text, int caret)
+    {
+        text ??= string.Empty;
+        caret = Math.Clamp(caret, 0, text.Length);
+        var before = text.Take(caret).Count(char.IsLetterOrDigit);
+        var formatted = Format(text);
+        var position = before == 0 ? 0 : before + ((before - 1) / 4); // the dashes in front of it
+        return (formatted, Math.Min(position, formatted.Length));
+    }
+
     /// <summary>Stretches the key with PBKDF2 so captured handshakes cannot be cheaply brute-forced.</summary>
     public static byte[] DerivePsk(string key)
     {

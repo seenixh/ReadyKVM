@@ -95,6 +95,28 @@ public class SecurityTests
     }
 
     [Fact]
+    public void A_key_being_typed_gets_its_dashes_and_capitals_put_in()
+    {
+        // Typed one letter at a time, the caret at the end: a dash appears once a fifth letter follows four.
+        Assert.Equal(("K7QM", 4), SecurityKey.FormatWhileTyping("k7qm", 4));
+        Assert.Equal(("K7QM-3", 6), SecurityKey.FormatWhileTyping("K7QM3", 5));
+        Assert.Equal(("K7QM-3XRW-PZ9D-HT4C", 19), SecurityKey.FormatWhileTyping("K7QM-3XRW-PZ9D-HT4c", 19));
+
+        // Pasted with spaces, other dashes or none at all.
+        Assert.Equal(("K7QM-3XRW-PZ9D-HT4C", 19), SecurityKey.FormatWhileTyping("k7qm 3xrw pz9d ht4c", 19));
+        Assert.Equal(("K7QM-3XRW-PZ9D-HT4C", 19), SecurityKey.FormatWhileTyping("K7QM3XRWPZ9DHT4C", 16));
+
+        // A typed dash changes nothing, and deleting the letter after a dash takes the dash away too.
+        Assert.Equal(("K7QM", 4), SecurityKey.FormatWhileTyping("K7QM-", 5));
+        Assert.Equal(("K7QM-3X", 7), SecurityKey.FormatWhileTyping("K7QM-3X-", 8));
+
+        // Edited in the middle: the caret stays right after the letter it followed.
+        Assert.Equal(("K7QA-M3XR-W", 4), SecurityKey.FormatWhileTyping("K7QAM-3XRW", 4)); // "A" typed after "Q"
+        Assert.Equal(("K7QM-XRW", 4), SecurityKey.FormatWhileTyping("K7QM-XRW", 5)); // "3" deleted after the dash
+        Assert.Equal(("", 0), SecurityKey.FormatWhileTyping(null, 3));
+    }
+
+    [Fact]
     public async Task Same_key_connects_and_exchanges_encrypted_data()
     {
         var key = SecurityKey.Generate();

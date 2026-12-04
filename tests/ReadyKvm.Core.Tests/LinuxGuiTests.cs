@@ -187,7 +187,10 @@ public sealed class LinuxGuiTests
 
         public bool Installed { get; private set; }
 
-        public Task<UpdateInfo?> CheckAsync(CancellationToken ct) => Task.FromResult<UpdateInfo?>(new UpdateInfo(
+        /// <summary>Already up to date: the check finds nothing newer.</summary>
+        public bool UpToDate { get; init; }
+
+        public Task<UpdateInfo?> CheckAsync(CancellationToken ct) => UpToDate ? Task.FromResult<UpdateInfo?>(null) : Task.FromResult<UpdateInfo?>(new UpdateInfo(
             new Version(0, 6, 1), "v0.6.1", $"{AppLinks.ReleasesUrl}/tag/v0.6.1",
             $"{AppLinks.DownloadPrefix}v0.6.1/ReadyKVM-0.6.1-linux-x64.tar.gz", "ReadyKVM-0.6.1-linux-x64.tar.gz", "ABCD")
         {
@@ -302,6 +305,43 @@ public sealed class LinuxGuiTests
         Assert.Single(model.Security.Blocked);
         Assert.Equal(3, model.Devices.Peers.Count);
         Assert.Equal("GAMING-PC", model.Devices.Peers[0].Name);
+    }
+
+    [Fact]
+    public async Task A_security_key_is_typed_without_its_dashes_and_comes_out_in_capitals()
+    {
+        await Session.Value.Dispatch(() =>
+        {
+            var service = new FakeService();
+            var model = new MainViewModel(service, new FakeDesktop(), new FakeUpdates()) { Page = GuiPage.Devices };
+            var window = new MainWindow(model) { Width = 1040, Height = 900 };
+            window.Show();
+            model.RefreshAsync().GetAwaiter().GetResult();
+            Dispatcher.UIThread.RunJobs();
+            var peer = model.Devices.Peers.Single(p => p.Id == LivingRoomId);
+            peer.BeginPairCommand.Execute(null);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            var box = window.GetVisualDescendants().OfType<TextBox>()
+                .Single(b => ReferenceEquals(b.DataContext, peer) && ReadyKvm.Linux.Gui.KeyEntry.GetIsKey(b));
+            box.Focus();
+            window.KeyTextInput("k7qm3xrw");
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("K7QM-3XRW", box.Text);
+            Assert.Equal(9, box.CaretIndex);
+            window.KeyTextInput("-pz9d");
+            window.KeyTextInput("ht4c");
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("K7QM-3XRW-PZ9D-HT4C", box.Text);
+            Assert.Equal("K7QM-3XRW-PZ9D-HT4C", peer.PairKey);
+
+            // Pasted with spaces: the same.
+            box.Text = "k7qm 3xrw pz9d ht4c";
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("K7QM-3XRW-PZ9D-HT4C", peer.PairKey);
+            window.Close();
+        }, CancellationToken.None);
     }
 
     [Fact]
@@ -555,8 +595,31 @@ public sealed class LinuxGuiTests
             Draw(GuiPage.Settings, "stopped", null, folder, height: 1400);
             Draw(GuiPage.Devices, "problem", SampleStatus(inputProblem:
                 "This user isn't allowed to use /dev/uinput, so other PCs can't move the mouse or type here. Run the Ready KVM installer again (install.sh), which adds the permission, then log out and back in."), folder);
+
+            // The README's picture of the Linux window (docs/images/devices-linux.png): the Steam Deck to the right of
+            // a gaming PC and a laptop, the same desk as the Windows picture beside it.
+            Application.Current!.RequestedThemeVariant = ThemeVariant.Dark;
+            Draw(GuiPage.Devices, "readme", ReadmeStatus(), folder, height: 868, width: 1120, updates: new FakeUpdates { UpToDate = true });
+            Application.Current!.RequestedThemeVariant = ThemeVariant.Light;
         }, CancellationToken.None);
     }
+
+    private static ServiceStatus ReadmeStatus() => SampleStatus() with
+    {
+        Peers =
+        [
+            new PeerStatus(DeskId, "GAMING-PC", "192.168.1.20", true, "connected (192.168.1.20)", true) { InLayout = true },
+            new PeerStatus(LaptopId, "WORK-LAPTOP", "192.168.1.31", true, "connected (192.168.1.31)", true) { InLayout = true },
+        ],
+        LinkedEdges = ["left"],
+        Layout = new LayoutStatus(1, 3, false,
+        [
+            new LayoutCell(0, 0, LaptopId, "WORK-LAPTOP", "Connected", "online", false, false),
+            new LayoutCell(0, 1, DeskId, "GAMING-PC", "Connected", "online", false, true),
+            new LayoutCell(0, 2, SelfId, "steamdeck", "This PC", "self", true, false),
+        ]),
+        UpdateAvailable = null,
+    };
 
     [Fact]
     public async Task PCs_can_be_dragged_around_the_layout_with_the_mouse()
@@ -710,11 +773,11 @@ public sealed class LinuxGuiTests
         }
     }
 
-    private static void Draw(GuiPage page, string name, ServiceStatus? status, string? folder, int height = 720)
+    private static void Draw(GuiPage page, string name, ServiceStatus? status, string? folder, int height = 720, int width = 1040, IUpdates? updates = null)
     {
         var service = new FakeService { Status = status };
-        var model = new MainViewModel(service, new FakeDesktop(), new FakeUpdates()) { Page = page };
-        var window = new MainWindow(model) { Width = 1040, Height = height };
+        var model = new MainViewModel(service, new FakeDesktop(), updates ?? new FakeUpdates()) { Page = page };
+        var window = new MainWindow(model) { Width = width, Height = height };
         window.Show();
         model.RefreshAsync().GetAwaiter().GetResult();
         if (page == GuiPage.Settings)
