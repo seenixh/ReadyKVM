@@ -53,6 +53,9 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
     private readonly Dictionary<Guid, PendingApproval> _approvals = new();
     private readonly HashSet<Guid> _notNow = new();
     private readonly HashSet<Guid> _mismatchWarned = new();
+
+    /// <summary>PCs this PC's user chose to reconnect to: the other PC is told, until the connection is made.</summary>
+    private readonly HashSet<Guid> _reconnecting = new();
     private readonly CancellationTokenSource _cts = new();
     private TcpListener? _listener;
     private DiscoveryService? _discovery;
@@ -132,6 +135,12 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
             if (IPAddress.TryParse(known.LastAddress, out var address))
             {
                 peer.Address = address;
+            }
+
+            if (known.Disconnected)
+            {
+                peer.State = PeerState.Disconnected;
+                peer.DisconnectedThere = known.DisconnectedThere;
             }
         }
 
@@ -239,6 +248,16 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
                 lock (_gate)
                 {
                     _notNow.Remove(connection.RemoteId); // connecting on purpose means "ask me again"
+                }
+
+                if (IsDisconnected(connection.RemoteId))
+                {
+                    // ... and "reconnect" to a PC that was disconnected (here or there).
+                    EndDisconnect(connection.RemoteId);
+                    lock (_gate)
+                    {
+                        _reconnecting.Add(connection.RemoteId);
+                    }
                 }
 
                 Admit(connection, address, port);
@@ -360,13 +379,64 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
         PeersChanged?.Invoke();
     }
 
+    /// <summary>
+    /// Disconnects a PC and keeps it disconnected: neither PC connects to the other again, even after a restart,
+    /// until one of them reconnects (<see cref="Reconnect"/>). The other PC is told, so it stops connecting too.
+    /// </summary>
     public void Disconnect(Guid peerId)
     {
-        if (_peers.TryGetValue(peerId, out var peer))
+        if (Get(peerId) is not { } peer)
         {
-            peer.Connection?.Close("Disconnected by user");
+            return;
         }
+
+        lock (_gate)
+        {
+            _reconnecting.Remove(peerId);
+        }
+
+        MarkDisconnected(peer, there: false);
+        Log.Info($"Disconnected {peer.Name}: it stays disconnected until one of the two PCs reconnects");
+        var reason = DisconnectedReason;
+        if (peer.Connection is { } connection)
+        {
+            RejectAndClose(connection, reason, ConnectionIntent.Disconnect);
+        }
+
+        foreach (var admission in AdmissionsFor(peerId))
+        {
+            RejectAndClose(admission.Connection, reason, ConnectionIntent.Disconnect);
+        }
+
+        PeersChanged?.Invoke();
     }
+
+    /// <summary>
+    /// Ends a disconnect, whichever PC made it, and connects again. The other PC is told, so it ends its side too.
+    /// </summary>
+    public void Reconnect(Guid peerId)
+    {
+        EndDisconnect(peerId);
+        lock (_gate)
+        {
+            _reconnecting.Add(peerId);
+        }
+
+        if (Get(peerId) is { } peer)
+        {
+            peer.Failures = 0;
+            peer.NextAttemptTicks = 0;
+            if (peer.Address is not null)
+            {
+                _ = ConnectPeerAsync(peer, force: true);
+            }
+        }
+
+        PeersChanged?.Invoke();
+    }
+
+    /// <summary>The PC was disconnected on purpose, here or there (see <see cref="Disconnect"/>).</summary>
+    public bool IsDisconnected(Guid peerId) => _settings.Current.KnownPeers.Any(k => k.Id == peerId && k.Disconnected);
 
     public void Block(Guid peerId)
     {
@@ -420,6 +490,7 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
         {
             _notNow.Remove(peerId);
             _mismatchWarned.Remove(peerId);
+            _reconnecting.Remove(peerId);
         }
 
         if (_peers.TryRemove(peerId, out var peer))
@@ -622,7 +693,9 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
             return;
         }
 
-        var admission = new Admission(connection, address, port) { LocalApproved = localApproved };
+        // Disconnected on purpose: wait for the other PC's first message, which says whether its user reconnects.
+        var disconnected = IsDisconnected(id);
+        var admission = new Admission(connection, address, port) { LocalApproved = localApproved, Disconnected = disconnected };
         Admission? replaced = null;
         PendingApproval? newPrompt = null;
         var dropNew = false;
@@ -647,7 +720,11 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
             {
                 _admissions[connection] = admission;
                 peer.VerificationCode = connection.VerificationCode;
-                if (!localApproved)
+                if (disconnected)
+                {
+                    // It stays disconnected unless the other PC's user reconnects (see OnAuthorization).
+                }
+                else if (!localApproved)
                 {
                     if (!_approvals.TryGetValue(id, out var approval))
                     {
@@ -684,10 +761,21 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
             _ = replaced.Connection.DisposeAsync();
         }
 
+        bool reconnecting;
+        lock (_gate)
+        {
+            reconnecting = _reconnecting.Contains(id);
+        }
+
         connection.MessageReceived += OnMessage;
         connection.Closed += OnClosed;
         connection.Start();
-        connection.Send(new AuthorizationMessage(localApproved ? AuthorizationStatus.Accepted : AuthorizationStatus.Pending, null));
+        connection.Send(disconnected
+            ? new AuthorizationMessage(AuthorizationStatus.Pending, null) // the answer depends on the other PC's message
+            : new AuthorizationMessage(
+                localApproved ? AuthorizationStatus.Accepted : AuthorizationStatus.Pending,
+                null,
+                reconnecting ? ConnectionIntent.Reconnect : ConnectionIntent.None));
 
         PeersChanged?.Invoke();
         if (newPrompt is not null)
@@ -741,6 +829,41 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
         }
 
         var peer = Get(connection.RemoteId);
+        if (admission is { Disconnected: true } && authorization.Status != AuthorizationStatus.Rejected)
+        {
+            if (authorization.Intent != ConnectionIntent.Reconnect)
+            {
+                // It stays disconnected until one of the two PCs reconnects. Older versions see a refusal and try
+                // again later; newer ones stop connecting.
+                RejectAndClose(connection, DisconnectedReason, ConnectionIntent.Disconnect);
+                return;
+            }
+
+            Log.Info($"{connection.RemoteName} reconnected");
+            EndDisconnect(connection.RemoteId);
+            lock (admission)
+            {
+                admission.Disconnected = false;
+            }
+
+            if (!admission.LocalApproved)
+            {
+                connection.Close("Reconnected: approval is asked again"); // the next connection asks as usual
+                PeersChanged?.Invoke();
+                return;
+            }
+
+            if (peer is { IsConnected: false })
+            {
+                peer.State = PeerState.Connecting;
+            }
+
+            connection.Send(new AuthorizationMessage(AuthorizationStatus.Accepted, null));
+            PeersChanged?.Invoke();
+
+            // Then handle what the other PC said (accepted, or waiting for its owner), as for any connection.
+        }
+
         switch (authorization.Status)
         {
             case AuthorizationStatus.Accepted when admission is not null:
@@ -763,6 +886,18 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
             case AuthorizationStatus.Pending when admission is { LocalApproved: true } && peer is not null:
                 peer.State = PeerState.AwaitingTheirApproval;
                 peer.StatusMessage = null;
+                PeersChanged?.Invoke();
+                break;
+
+            case AuthorizationStatus.Rejected when authorization.Intent == ConnectionIntent.Disconnect && peer is not null:
+                lock (_gate)
+                {
+                    _reconnecting.Remove(peer.Id);
+                }
+
+                MarkDisconnected(peer, there: true);
+                Log.Info($"{connection.RemoteName} disconnected from this PC: it stays disconnected until one of the two PCs reconnects");
+                connection.Close("Disconnected by the other PC");
                 PeersChanged?.Invoke();
                 break;
 
@@ -884,7 +1019,7 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
     }
 
     /// <summary>Tells the other PC why it is refused, then closes the connection.</summary>
-    private static void RejectAndClose(PeerConnection connection, string reason)
+    private static void RejectAndClose(PeerConnection connection, string reason, ConnectionIntent intent = ConnectionIntent.None)
     {
         try
         {
@@ -893,7 +1028,7 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
                 connection.Start();
             }
 
-            connection.Send(new AuthorizationMessage(AuthorizationStatus.Rejected, reason));
+            connection.Send(new AuthorizationMessage(AuthorizationStatus.Rejected, reason, intent));
         }
         catch
         {
@@ -901,6 +1036,62 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
         }
 
         _ = Task.Delay(500).ContinueWith(_ => connection.Close(reason), TaskScheduler.Default);
+    }
+
+    /// <summary>What the other PC hears when this PC disconnected it (older versions show it as a refusal).</summary>
+    private string DisconnectedReason => $"{_identity.MachineName} disconnected from this PC.";
+
+    /// <summary>
+    /// Remembers that a PC was disconnected on purpose: here, or <paramref name="there"/> by the other PC's user.
+    /// Neither PC connects to the other until one of them reconnects.
+    /// </summary>
+    private void MarkDisconnected(Peer peer, bool there)
+    {
+        var disconnectedThere = there;
+        _settings.Update(s =>
+        {
+            var entry = s.KnownPeers.FirstOrDefault(k => k.Id == peer.Id);
+            if (entry is null)
+            {
+                entry = new KnownPeer { Id = peer.Id, Name = peer.Name, LastAddress = peer.Address?.ToString(), Port = peer.Port };
+                s.KnownPeers.Add(entry);
+            }
+
+            // A disconnect made here stays this PC's own, even if the other PC says it disconnected too.
+            entry.DisconnectedThere = there && (!entry.Disconnected || entry.DisconnectedThere);
+            entry.Disconnected = true;
+            disconnectedThere = entry.DisconnectedThere;
+        });
+
+        peer.State = PeerState.Disconnected;
+        peer.DisconnectedThere = disconnectedThere;
+        peer.StatusMessage = null;
+    }
+
+    /// <summary>Ends a disconnect made on either PC, so the two connect to each other again.</summary>
+    private void EndDisconnect(Guid peerId)
+    {
+        if (IsDisconnected(peerId))
+        {
+            _settings.Update(s =>
+            {
+                foreach (var entry in s.KnownPeers.Where(k => k.Id == peerId))
+                {
+                    entry.Disconnected = false;
+                    entry.DisconnectedThere = false;
+                }
+            });
+        }
+
+        if (Get(peerId) is { } peer)
+        {
+            peer.DisconnectedThere = false;
+            if (peer.State == PeerState.Disconnected)
+            {
+                peer.State = PeerState.Available;
+                peer.StatusMessage = null;
+            }
+        }
     }
 
     private Guid Opener(PeerConnection connection) => connection.IsInitiator ? _identity.MachineId : connection.RemoteId;
@@ -985,6 +1176,7 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
         }
 
         return !IsBlocked(peer.Id)
+            && !IsDisconnected(peer.Id)
             && !notNow
             && !IsAdmitting(peer.Id)
             && ((_trustedActive() && peer.AdvertisesTrusted) || _settings.Current.KnownPeers.Any(k => k.Id == peer.Id));
@@ -1181,6 +1373,7 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
             }
 
             peer.Connection = connection;
+            _reconnecting.Remove(peer.Id);
             peer.Name = connection.RemoteName;
             peer.State = PeerState.Connected;
             peer.StatusMessage = null;
@@ -1266,7 +1459,11 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
                 peer.State = PeerState.Available;
             }
 
-            peer.StatusMessage = reason;
+            if (peer.State != PeerState.Disconnected)
+            {
+                peer.StatusMessage = reason;
+            }
+
             peer.NextAttemptTicks = Environment.TickCount64 + 1500;
             peer.LastSeenUtc = DateTime.UtcNow; // it was there until now: a PC not found on the network stays listed a while
         }
@@ -1290,6 +1487,9 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
         public bool LocalApproved { get; set; }
 
         public bool RemoteApproved { get; set; }
+
+        /// <summary>The PC was disconnected on purpose: it's let in only if the other PC's user reconnects.</summary>
+        public bool Disconnected { get; set; }
 
         public bool Completed { get; set; }
 

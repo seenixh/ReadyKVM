@@ -94,6 +94,25 @@ public class SecurityTests
         Assert.False(SecurityKey.IsValid("short"));
     }
 
+    [Theory]
+    [InlineData("", "____-____-____-____")]
+    [InlineData("K7QM", "-____-____-____")]
+    [InlineData("K7QM-3", "___-____-____")]
+    [InlineData("K7QM-3XRW-PZ9D-HT4", "_")]
+    [InlineData("K7QM-3XRW-PZ9D-HT4C", "")]
+    [InlineData("K7QM-3XRW-PZ9D-HT4C-AB", "")]
+    public void A_key_box_shows_the_blanks_still_to_fill(string typed, string blanks)
+    {
+        Assert.Equal(blanks, SecurityKey.BlanksAfter(typed));
+        if (typed.Length <= SecurityKey.Blanks.Length)
+        {
+            // What's typed and the blanks make a whole key, with every dash in its place.
+            var whole = typed + blanks;
+            Assert.Equal(SecurityKey.Blanks.Length, whole.Length);
+            Assert.Equal([4, 9, 14], Enumerable.Range(0, whole.Length).Where(i => whole[i] == '-'));
+        }
+    }
+
     [Fact]
     public void A_key_being_typed_gets_its_dashes_and_capitals_put_in()
     {

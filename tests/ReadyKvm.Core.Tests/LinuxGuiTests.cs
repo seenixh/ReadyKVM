@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Styling;
@@ -91,6 +92,14 @@ public sealed class LinuxGuiTests
                 ControlCommand.Pair => Status with
                 {
                     Peers = Status.Peers.Select(p => p.Id == request.Peer ? p with { Connected = true, Description = "connected", CanPair = false } : p).ToList(),
+                },
+                ControlCommand.Disconnect => Status with
+                {
+                    Peers = Status.Peers.Select(p => p.Id == request.Peer ? p with { Connected = false, Disconnected = true, Description = "disconnected until you reconnect" } : p).ToList(),
+                },
+                ControlCommand.Reconnect => Status with
+                {
+                    Peers = Status.Peers.Select(p => p.Id == request.Peer ? p with { Connected = true, Disconnected = false, Description = "connected" } : p).ToList(),
                 },
                 ControlCommand.Unblock => Status with
                 {
@@ -325,16 +334,22 @@ public sealed class LinuxGuiTests
 
             var box = window.GetVisualDescendants().OfType<TextBox>()
                 .Single(b => ReferenceEquals(b.DataContext, peer) && ReadyKvm.Linux.Gui.KeyEntry.GetIsKey(b));
+            var blanks = Assert.IsType<ReadyKvm.Linux.Gui.KeyEntry.Blanks>(AdornerLayer.GetAdorner(box));
+            Assert.Equal("____-____-____-____", blanks.Shown); // every dash shows before anything is typed
+            SaveFrame(window.CaptureRenderedFrame()!, "key-box-empty");
             box.Focus();
             window.KeyTextInput("k7qm3xrw");
             Dispatcher.UIThread.RunJobs();
             Assert.Equal("K7QM-3XRW", box.Text);
             Assert.Equal(9, box.CaretIndex);
+            Assert.Equal("-____-____", blanks.Shown);
+            SaveFrame(window.CaptureRenderedFrame()!, "key-box-typing"); // draws the blanks (and fails if that throws)
             window.KeyTextInput("-pz9d");
             window.KeyTextInput("ht4c");
             Dispatcher.UIThread.RunJobs();
             Assert.Equal("K7QM-3XRW-PZ9D-HT4C", box.Text);
             Assert.Equal("K7QM-3XRW-PZ9D-HT4C", peer.PairKey);
+            Assert.Equal(string.Empty, blanks.Shown); // all filled in
 
             // Pasted with spaces: the same.
             box.Text = "k7qm 3xrw pz9d ht4c";
@@ -369,6 +384,33 @@ public sealed class LinuxGuiTests
         Assert.Equal((ControlCommand.Unblock, kitchen), (unblock.Command, unblock.Peer));
         Assert.False(item.Blocked);
         Assert.True(item.ShowPair); // it can be paired again
+    }
+
+    [Fact]
+    public async Task A_connected_PC_can_be_disconnected_and_reconnected_from_the_Devices_page()
+    {
+        var service = new FakeService();
+        var model = new MainViewModel(service, new FakeDesktop(), new FakeUpdates());
+        await model.RefreshAsync();
+        var desk = model.Devices.Peers.Single(p => p.Id == DeskId);
+        Assert.True(desk.CanDisconnect);
+        Assert.False(desk.Disconnected);
+        Assert.DoesNotContain(model.Devices.Peers, p => p.Id != DeskId && p.CanDisconnect); // only connected PCs
+
+        desk.DisconnectCommand.Execute(null);
+        await Task.Yield();
+        var disconnect = service.Requests.Last();
+        Assert.Equal((ControlCommand.Disconnect, DeskId), (disconnect.Command, disconnect.Peer));
+        Assert.True(desk.Disconnected); // the Reconnect button shows instead
+        Assert.False(desk.CanDisconnect);
+        Assert.Equal("Disconnected until you reconnect", desk.Detail);
+
+        desk.ReconnectCommand.Execute(null);
+        await Task.Yield();
+        var reconnect = service.Requests.Last();
+        Assert.Equal((ControlCommand.Reconnect, DeskId), (reconnect.Command, reconnect.Peer));
+        Assert.False(desk.Disconnected);
+        Assert.True(desk.CanDisconnect);
     }
 
     [Fact]

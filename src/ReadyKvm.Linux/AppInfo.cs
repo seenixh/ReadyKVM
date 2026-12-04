@@ -105,6 +105,8 @@ internal static class AppInfo
     public static string Describe(Peer peer, bool blockedHere = false) => peer.State switch
     {
         _ when blockedHere => "blocked: it can't connect to this PC",
+        PeerState.Disconnected when peer.DisconnectedThere => $"{peer.Name} disconnected from this PC",
+        PeerState.Disconnected => "disconnected until you reconnect",
         PeerState.Connected when peer.Suspended => $"connected, paused ({peer.SuspendReason ?? "paused"})",
         PeerState.Connected => $"connected ({peer.Address})",
         PeerState.Connecting => "connecting",

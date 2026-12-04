@@ -103,15 +103,36 @@ public enum AuthorizationStatus : byte
     Rejected = 3,
 }
 
+/// <summary>What this PC's user chose, sent along with an <see cref="AuthorizationMessage"/>.</summary>
+public enum ConnectionIntent : byte
+{
+    /// <summary>Nothing in particular: an automatic connection, or a refusal for the reason given.</summary>
+    None = 0,
+
+    /// <summary>
+    /// With <see cref="AuthorizationStatus.Rejected"/>: this PC's user disconnected the other PC. Neither PC connects
+    /// to the other again until one of them reconnects.
+    /// </summary>
+    Disconnect = 1,
+
+    /// <summary>This PC's user chose to reconnect: lifts a disconnect made on either PC.</summary>
+    Reconnect = 2,
+}
+
 /// <summary>
 /// First message on every connection: whether this PC allows the other one in. A connection carries
 /// keyboard, mouse and clipboard traffic only after both PCs have sent <see cref="AuthorizationStatus.Accepted"/>.
+/// It is also how a PC tells the other one it was disconnected on purpose (see <see cref="ConnectionIntent"/>).
 /// </summary>
-public sealed record AuthorizationMessage(AuthorizationStatus Status, string? Reason) : IMessage
+/// <remarks>
+/// The intent was added in 0.8.6, at the end of the message: older versions read the status and reason and ignore
+/// the rest, and a message from an older version has no intent.
+/// </remarks>
+public sealed record AuthorizationMessage(AuthorizationStatus Status, string? Reason, ConnectionIntent Intent = ConnectionIntent.None) : IMessage
 {
     public MessageType Type => MessageType.Authorization;
 
-    public void WriteBody(PacketWriter w) => w.U8((byte)Status).String(Reason);
+    public void WriteBody(PacketWriter w) => w.U8((byte)Status).String(Reason).U8((byte)Intent);
 
     public static AuthorizationMessage Read(PacketReader r)
     {
@@ -121,7 +142,12 @@ public sealed record AuthorizationMessage(AuthorizationStatus Status, string? Re
             throw new InvalidDataException("Unknown authorization status.");
         }
 
-        return new AuthorizationMessage((AuthorizationStatus)status, r.String());
+        var reason = r.String();
+        var intent = r.Remaining > 0 ? r.U8() : (byte)0;
+        return new AuthorizationMessage(
+            (AuthorizationStatus)status,
+            reason,
+            intent <= (byte)ConnectionIntent.Reconnect ? (ConnectionIntent)intent : ConnectionIntent.None); // newer intents: ignore
     }
 }
 

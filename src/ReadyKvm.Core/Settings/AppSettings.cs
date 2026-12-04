@@ -25,6 +25,15 @@ public sealed class KnownPeer
     public int Port { get; set; }
 
     public DateTime LastConnectedUtc { get; set; }
+
+    /// <summary>
+    /// Disconnected on purpose (on this PC or on that one): neither PC connects to the other until one of them
+    /// reconnects, even after a restart.
+    /// </summary>
+    public bool Disconnected { get; set; }
+
+    /// <summary>With <see cref="Disconnected"/>: it was the other PC's user who disconnected.</summary>
+    public bool DisconnectedThere { get; set; }
 }
 
 /// <summary>A PC allowed to connect without asking, pinned to its identity key.</summary>

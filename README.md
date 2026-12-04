@@ -1,14 +1,13 @@
 # Ready KVM
 
-- **Ideal for Windows and Steam Deck users:** share one keyboard and mouse between your Windows PCs and
-  your Steam Deck (in desktop mode).
-
 **[Download the latest installer](https://github.com/seenixh/ReadyKVM/releases/latest)**
 
 Share one keyboard and mouse across your Windows PCs. Push the pointer past the edge of one screen
 and it moves to the PC next to it. Ready KVM covers what Mouse Without Borders does, with a modern
-Windows 11 (Fluent) interface and three additions:
+Windows 11 (Fluent) interface and more:
 
+- **Ideal for Windows and Steam Deck users.** Share one keyboard and mouse between your Windows PCs and
+  your Steam Deck (in desktop mode).
 - **Trusted network pairing.** On private networks you mark as trusted, PCs find each other with no key.
   You approve each new PC once, after checking that both screens show the same code.
 - **Auto-disable.** Add apps or games to a list. Sharing pauses on that PC while one of them runs and
@@ -43,7 +42,8 @@ Drag the PCs into the places they sit on your desk.
 | Trusted network | When it's on, PCs on a trusted network that also have it on find each other without a key. Only networks Windows treats as **Private** can be trusted. Ready KVM identifies networks by their Windows network profile. |
 | Approval | A new PC arriving over the trusted network must be approved on each PC once. Both PCs show the same 6-digit code. Approved PCs are listed under *Network & security* and can be removed. |
 | Identity keys | Each PC has its own identity key and proves it on every connection. An approved PC can't be impersonated by a device that copies its name or ID. |
-| Security key | The default pairing method. Each PC has a key, and *Pair* on *Devices* takes the other PC's key. This PC remembers that key for that PC only, so PCs with different keys can all be paired, and its own key doesn't change. When you type a key, the capitals and dashes are put in for you. Keys are stored encrypted with Windows DPAPI. |
+| Security key | The default pairing method. Each PC has a key, and *Pair* on *Devices* takes the other PC's key. This PC remembers that key for that PC only, so PCs with different keys can all be paired, and its own key doesn't change. When you type a key, its dashes show from the start and the capitals are put in for you. Keys are stored encrypted with Windows DPAPI. |
+| Disconnect | *Disconnect* on *Devices* (in a PC's ⋯ menu on Windows) keeps both PCs apart, even after a restart, until either one clicks *Reconnect*. They stay paired. |
 | Auto-disable | Each rule triggers *while running* or *while focused*. While paused, Ready KVM removes its input hooks on that PC, which helps with anti-cheat, and the other PCs skip it. |
 | Updates | Twice a day, and from *Settings → Check for updates*, Ready KVM asks GitHub for the latest release. Nothing about you or your PCs is sent. When a newer version exists, *Download and install* fetches the installer from this repository's releases, checks its SHA-256 against the one GitHub publishes, and runs it quietly: Windows asks for permission, the installer shows only its progress and keeps the choices made at the last install, and Ready KVM closes and starts again. |
 | Lock screen | When a PC is locked, your other PCs can still move to it and type on its lock screen, for example to enter your PIN. This needs the small *Ready KVM lock screen helper* service, which the installer adds. *Settings* turns it off and on. |

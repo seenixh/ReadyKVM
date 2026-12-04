@@ -19,6 +19,8 @@ public class ProtocolTests
         HeartbeatMessage.Instance,
         new AuthorizationMessage(AuthorizationStatus.Rejected, "LAPTOP didn't approve this PC."),
         new AuthorizationMessage(AuthorizationStatus.Accepted, null),
+        new AuthorizationMessage(AuthorizationStatus.Rejected, "DESK disconnected from this PC.", ConnectionIntent.Disconnect),
+        new AuthorizationMessage(AuthorizationStatus.Accepted, null, ConnectionIntent.Reconnect),
         new MouseMoveMessage(-1200, 400),
         new MouseButtonMessage(MouseButton.X2, true),
         new MouseWheelMessage(-120, true),
@@ -48,6 +50,18 @@ public class ProtocolTests
 
         Assert.Equal(message.Type, decoded.Type);
         Assert.Equal(bytes, MessageCodec.Encode(decoded));
+    }
+
+    [Fact]
+    public void A_disconnect_still_reads_as_a_refusal_to_older_versions()
+    {
+        // 0.8.5 and older write and read just the status and the reason.
+        var old = new PacketWriter().U8((byte)MessageType.Authorization).U8((byte)AuthorizationStatus.Rejected).String("DESK disconnected from this PC.").ToArray();
+        var now = MessageCodec.Encode(new AuthorizationMessage(AuthorizationStatus.Rejected, "DESK disconnected from this PC.", ConnectionIntent.Disconnect));
+        Assert.Equal(old, now[..^1]); // the intent is one byte at the end, which older versions don't read
+
+        // And a message from an older version has no intent.
+        Assert.Equal(new AuthorizationMessage(AuthorizationStatus.Rejected, "DESK disconnected from this PC."), MessageCodec.Decode(old));
     }
 
     [Fact]

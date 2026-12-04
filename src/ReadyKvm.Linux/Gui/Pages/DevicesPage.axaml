@@ -231,6 +231,10 @@
                     <Button Classes="accent" Content="Pair" Command="{Binding BeginPairCommand}" IsVisible="{Binding ShowPair}" />
                     <Button Content="Unblock" Command="{Binding UnblockCommand}" IsVisible="{Binding Blocked}"
                             ToolTip.Tip="Let this PC connect and pair again" />
+                    <Button Content="Disconnect" Command="{Binding DisconnectCommand}" IsVisible="{Binding CanDisconnect}"
+                            ToolTip.Tip="Both PCs stay disconnected until one of them reconnects" />
+                    <Button Content="Reconnect" Command="{Binding ReconnectCommand}" IsVisible="{Binding Disconnected}"
+                            ToolTip.Tip="Connect to this PC again" />
                     <Button Content="Forget" Command="{Binding AskForgetCommand}" IsVisible="{Binding ShowForget}" />
                   </StackPanel>
                 </Grid>
@@ -238,7 +242,7 @@
                   <StackPanel Spacing="8">
                     <TextBlock Text="{Binding PairPrompt}" TextWrapping="Wrap" FontSize="12.5" />
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                      <TextBox Classes="mono" Text="{Binding PairKey}" Width="230" PlaceholderText="XXXX-XXXX-XXXX-XXXX" gui:KeyEntry.IsKey="True" />
+                      <TextBox Classes="mono" Text="{Binding PairKey}" Width="230" gui:KeyEntry.IsKey="True" />
                       <Button Classes="accent" Content="Pair" Command="{Binding PairCommand}" IsDefault="True" />
                       <Button Content="Cancel" Command="{Binding CancelPairCommand}" />
                     </StackPanel>

@@ -461,6 +461,8 @@ internal sealed class PeerItem : ViewModel
         PairCommand = main.Act(PairAsync, () => PairKey.Trim().Length > 0);
         AddToLayoutCommand = main.Act(() => main.SendAsync(new ControlRequest(ControlCommand.Place) { Peer = Id }));
         UnblockCommand = main.Act(() => main.SendAsync(new ControlRequest(ControlCommand.Unblock) { Peer = Id }));
+        DisconnectCommand = main.Act(() => main.SendAsync(new ControlRequest(ControlCommand.Disconnect) { Peer = Id }));
+        ReconnectCommand = main.Act(() => main.SendAsync(new ControlRequest(ControlCommand.Reconnect) { Peer = Id }));
     }
 
     public Guid Id { get; }
@@ -483,6 +485,12 @@ internal sealed class PeerItem : ViewModel
     /// <summary>This PC blocked it: Unblock lets it connect and pair again.</summary>
     public bool Blocked => _peer?.Blocked == true;
 
+    /// <summary>Disconnected on purpose (on either PC): Reconnect connects them again.</summary>
+    public bool Disconnected => _peer?.Disconnected == true;
+
+    /// <summary>Connected: Disconnect keeps both PCs disconnected until one of them reconnects.</summary>
+    public bool CanDisconnect => _peer is { Connected: true, Disconnected: false, Blocked: false } && !_pairing && !_confirming;
+
     public bool Confirming
     {
         get => _confirming;
@@ -492,6 +500,7 @@ internal sealed class PeerItem : ViewModel
             {
                 Raise(nameof(ShowForget));
                 Raise(nameof(ShowPair));
+                Raise(nameof(CanDisconnect));
             }
         }
     }
@@ -509,6 +518,7 @@ internal sealed class PeerItem : ViewModel
             {
                 Raise(nameof(ShowPair));
                 Raise(nameof(ShowForget));
+                Raise(nameof(CanDisconnect));
             }
         }
     }
@@ -556,6 +566,10 @@ internal sealed class PeerItem : ViewModel
     public Command AddToLayoutCommand { get; }
 
     public Command UnblockCommand { get; }
+
+    public Command DisconnectCommand { get; }
+
+    public Command ReconnectCommand { get; }
 
     internal void Update(PeerStatus peer)
     {

@@ -49,6 +49,14 @@ internal sealed class ServiceControl(ReadyKvmHost host, LinuxPlatform platform, 
                 host.Peers.Unblock(PeerOf(request));
                 break;
 
+            case ControlCommand.Disconnect:
+                host.Peers.Disconnect(PeerOf(request));
+                break;
+
+            case ControlCommand.Reconnect:
+                host.Peers.Reconnect(PeerOf(request));
+                break;
+
             case ControlCommand.Pause:
                 host.SetManualPause(request.Flag ?? throw new ArgumentException("Say whether to pause."));
                 break;
@@ -167,9 +175,10 @@ internal sealed class ServiceControl(ReadyKvmHost host, LinuxPlatform platform, 
                         s.ApprovedPeers.Any(a => a.Id == p.Id) || s.KnownPeers.Any(k => k.Id == p.Id))
                     {
                         CanPair = !p.IsConnected && p.Address is not null && !blocked
-                            && p.State is not (PeerState.Connecting or PeerState.IdentityMismatch or PeerState.Blocked),
+                            && p.State is not (PeerState.Connecting or PeerState.IdentityMismatch or PeerState.Blocked or PeerState.Disconnected),
                         InLayout = host.Layout.Contains(p.Id),
                         Blocked = blocked,
+                        Disconnected = !blocked && p.State == PeerState.Disconnected,
                     };
                 })
                 .ToList(),
@@ -223,6 +232,7 @@ internal sealed class ServiceControl(ReadyKvmHost host, LinuxPlatform platform, 
                     { IsConnected: true, Suspended: true } => ("paused", peer.SuspendReason ?? "Paused"),
                     { IsConnected: true } => ("online", Displays(peer.Monitors.Count)),
                     { State: PeerState.KeyMismatch } => ("offline", "Key doesn't match"),
+                    { State: PeerState.Disconnected } => ("offline", "Disconnected"),
                     _ => ("offline", "Offline"),
                 };
                 cells.Add(new LayoutCell(row, column, id, name, text, kind, false, active == id));

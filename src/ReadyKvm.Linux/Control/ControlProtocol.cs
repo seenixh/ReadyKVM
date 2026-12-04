@@ -68,6 +68,12 @@ internal enum ControlCommand
 
     /// <summary>Flag: whether the pointer wraps around from the last PC to the first.</summary>
     WrapAround,
+
+    /// <summary>Peer: disconnect a PC. Both PCs stay disconnected until one of them reconnects.</summary>
+    Disconnect,
+
+    /// <summary>Peer: reconnect to a PC that was disconnected (on either PC).</summary>
+    Reconnect,
 }
 
 internal sealed record ControlRequest(ControlCommand Command)
@@ -185,6 +191,9 @@ internal sealed record PeerStatus(Guid Id, string Name, string? Address, bool Co
 
     /// <summary>This PC blocked it: it can't connect until it's unblocked.</summary>
     public bool Blocked { get; init; }
+
+    /// <summary>Disconnected on purpose (on either PC): it stays disconnected until one of them reconnects.</summary>
+    public bool Disconnected { get; init; }
 }
 
 /// <summary>Where the PCs sit, as a grid shared by every PC.</summary>

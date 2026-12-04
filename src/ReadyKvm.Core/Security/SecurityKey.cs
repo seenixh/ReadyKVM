@@ -74,6 +74,19 @@ public static class SecurityKey
         return (formatted, Math.Min(position, formatted.Length));
     }
 
+    /// <summary>A key's blanks, as an empty key box shows them: ____-____-____-____.</summary>
+    public static readonly string Blanks = string.Join('-', Enumerable.Repeat("____", MinimumLength / 4));
+
+    /// <summary>
+    /// The blanks still to fill after a key being typed (already formatted), so all the dashes show from the start:
+    /// "K7QM-3" leaves "___-____-____". Nothing once a whole key is typed.
+    /// </summary>
+    public static string BlanksAfter(string? formatted)
+    {
+        var length = formatted?.Length ?? 0;
+        return length < Blanks.Length ? Blanks[length..] : string.Empty;
+    }
+
     /// <summary>Stretches the key with PBKDF2 so captured handshakes cannot be cheaply brute-forced.</summary>
     public static byte[] DerivePsk(string key)
     {

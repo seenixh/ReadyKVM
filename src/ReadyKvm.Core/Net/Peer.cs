@@ -34,6 +34,12 @@ public enum PeerState
 
     /// <summary>It presented a different identity key than the PC that was approved under that id.</summary>
     IdentityMismatch,
+
+    /// <summary>
+    /// Disconnected on purpose, on this PC or on the other one (see <see cref="Peer.DisconnectedThere"/>). Neither PC
+    /// connects to the other until one of them reconnects.
+    /// </summary>
+    Disconnected,
 }
 
 /// <summary>Everything this PC knows about another Ready KVM PC.</summary>
@@ -68,6 +74,9 @@ public sealed class Peer
     public PeerState State { get; internal set; } = PeerState.Available;
 
     public string? StatusMessage { get; internal set; }
+
+    /// <summary>With <see cref="PeerState.Disconnected"/>: the other PC's user disconnected (not this PC's).</summary>
+    public bool DisconnectedThere { get; internal set; }
 
     /// <summary>Six-digit code shown on both PCs while approving a connection.</summary>
     public string? VerificationCode { get; internal set; }

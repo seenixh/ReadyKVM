@@ -95,9 +95,9 @@ public sealed class PeerManagerTests : IAsyncDisposable
         Assert.Equal(deckKey, settingsPc.Current.ApprovedPeers.Single(a => a.Id == deck.Identity.MachineId).PairingKey);
         Assert.Null(Assert.Single(settingsDeck.Current.ApprovedPeers).PairingKey); // the Deck used its own key
 
-        // Dropped connections come back by themselves with the remembered keys.
+        // Dropped connections come back by themselves with the remembered keys. (Not Disconnect: that one stays.)
         var before = pc.Get(deck.Identity.MachineId)!.Connection;
-        pc.Disconnect(deck.Identity.MachineId);
+        before!.Close("Connection lost");
         await WaitUntil(() => pc.Get(deck.Identity.MachineId)!.Connection is { IsClosed: false } c && !ReferenceEquals(c, before));
 
         // Changing this PC's own key leaves both pairings alone.
@@ -332,6 +332,70 @@ public sealed class PeerManagerTests : IAsyncDisposable
         Assert.Null(b.Get(a.Identity.MachineId));
         Assert.Null(await a.ConnectManualAsync($"127.0.0.1:{b.ListenPort}"));
         await BothConnected(a, b);
+    }
+
+    [Fact]
+    public async Task A_disconnected_pc_stays_disconnected_on_both_sides_until_one_reconnects()
+    {
+        var key = SecurityKey.Generate();
+        var (a, settingsA) = Create("A", key, trusted: false);
+        var (b, settingsB) = Create("B", key, trusted: false);
+        Assert.Null(await b.ConnectManualAsync($"127.0.0.1:{a.ListenPort}")); // so B knows where to find A
+        await BothConnected(a, b);
+        var aId = a.Identity.MachineId;
+        var bId = b.Identity.MachineId;
+
+        a.Disconnect(bId);
+        await WaitUntil(() => b.Get(aId)!.State == PeerState.Disconnected && !b.Get(aId)!.IsConnected && !a.Get(bId)!.IsConnected);
+        Assert.Equal(PeerState.Disconnected, a.Get(bId)!.State);
+        Assert.False(a.Get(bId)!.DisconnectedThere); // A did it
+        Assert.True(b.Get(aId)!.DisconnectedThere); // and B knows it was A
+        Assert.Contains(settingsA.Current.KnownPeers, k => k.Id == bId && k is { Disconnected: true, DisconnectedThere: false });
+        Assert.Contains(settingsB.Current.KnownPeers, k => k.Id == aId && k is { Disconnected: true, DisconnectedThere: true });
+
+        // Neither connects again by itself (B used to dial A again within two seconds).
+        await Task.Delay(4500);
+        Assert.False(a.Get(bId)!.IsConnected || b.Get(aId)!.IsConnected);
+        Assert.Equal(PeerState.Disconnected, b.Get(aId)!.State);
+
+        // Either PC can reconnect, B too: they connect, and both forget the disconnect.
+        b.Reconnect(aId);
+        await BothConnected(a, b);
+        Assert.Equal(PeerState.Connected, a.Get(bId)!.State);
+        Assert.DoesNotContain(settingsA.Current.KnownPeers, k => k.Disconnected);
+        Assert.DoesNotContain(settingsB.Current.KnownPeers, k => k.Disconnected);
+    }
+
+    [Fact]
+    public async Task A_pc_that_missed_the_disconnect_is_told_when_it_connects_again()
+    {
+        // For example an older version, or a PC that was off: it connects by itself, and is turned away and told why.
+        var key = SecurityKey.Generate();
+        var (a, settingsA) = Create("A", key, trusted: false);
+        var (b, settingsB) = Create("B", key, trusted: false);
+        Assert.Null(await a.ConnectManualAsync($"127.0.0.1:{b.ListenPort}"));
+        await BothConnected(a, b);
+        var aId = a.Identity.MachineId;
+        var bId = b.Identity.MachineId;
+        b.Disconnect(aId);
+        await WaitUntil(() => a.Get(bId)?.State == PeerState.Disconnected);
+
+        // A restarts, having somehow not heard: it connects to B by itself.
+        await a.DisposeAsync();
+        _managers.Remove(a);
+        settingsA.Update(s => s.KnownPeers.ForEach(k => k.Disconnected = k.DisconnectedThere = false));
+        var (restarted, settingsRestarted) = Create("A", key, trusted: false);
+        Assert.Equal(aId, restarted.Identity.MachineId);
+        await WaitUntil(() => restarted.Get(bId)?.State == PeerState.Disconnected);
+        Assert.True(restarted.Get(bId)!.DisconnectedThere);
+        Assert.False(b.Get(aId)!.IsConnected);
+        Assert.Contains(settingsRestarted.Current.KnownPeers, k => k.Id == bId && k.Disconnected);
+        Assert.Contains(settingsB.Current.KnownPeers, k => k.Id == aId && k is { Disconnected: true, DisconnectedThere: false });
+
+        // Connecting on purpose counts as reconnecting.
+        Assert.Null(await restarted.ConnectManualAsync($"127.0.0.1:{b.ListenPort}"));
+        await BothConnected(restarted, b);
+        Assert.DoesNotContain(settingsB.Current.KnownPeers, k => k.Disconnected);
     }
 
     [Fact]

@@ -11,7 +11,7 @@
     <RootNamespace>ReadyKvm.App</RootNamespace>
     <ApplicationIcon>Assets\readykvm.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.8.5</Version>
+    <Version>0.8.6</Version>
     <!-- Program.Main picks the role (app, service, lock-screen helper) before WPF starts. -->
     <StartupObject>ReadyKvm.App.Program</StartupObject>
     <Product>Ready KVM</Product>
