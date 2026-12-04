@@ -8,9 +8,9 @@ namespace ReadyKvm.Core.Layout;
 public readonly record struct LayoutDragPosition(double OffsetX, double OffsetY, int Row, int Column);
 
 /// <summary>
-/// Dragging a PC in the Devices layout (the Windows and Linux windows both use this). A PC moves along its own row or
-/// its own column, whichever way the pointer has moved further, never diagonally and never past the grid's ends. It
-/// lands on the place it's more than halfway over.
+/// Dragging a PC in the Devices layout (the Windows and Linux windows both use this). A PC follows the pointer in any
+/// direction but stays inside the grid, so it never covers the controls around it. It lands on the place it's more
+/// than halfway over.
 /// </summary>
 public static class LayoutDrag
 {
@@ -22,16 +22,9 @@ public static class LayoutDrag
         row = Math.Clamp(row, 0, rows - 1);
         column = Math.Clamp(column, 0, columns - 1);
 
-        // Along the row unless there is only one column, or the pointer went further up or down (with rows to go to).
-        var alongRow = rows == 1 || (columns > 1 && Math.Abs(dx) >= Math.Abs(dy));
-        if (alongRow)
-        {
-            var x = Math.Clamp(dx, -column * cellWidth, (columns - 1 - column) * cellWidth);
-            return new LayoutDragPosition(x, 0, row, Step(column, x, cellWidth, columns));
-        }
-
-        var y = Math.Clamp(dy, -row * cellHeight, (rows - 1 - row) * cellHeight);
-        return new LayoutDragPosition(0, y, Step(row, y, cellHeight, rows), column);
+        var x = Math.Clamp(dx, -column * Math.Max(cellWidth, 0), (columns - 1 - column) * Math.Max(cellWidth, 0));
+        var y = Math.Clamp(dy, -row * Math.Max(cellHeight, 0), (rows - 1 - row) * Math.Max(cellHeight, 0));
+        return new LayoutDragPosition(x, y, Step(row, y, cellHeight, rows), Step(column, x, cellWidth, columns));
     }
 
     private static int Step(int from, double offset, double size, int count) =>

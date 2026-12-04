@@ -203,6 +203,8 @@
                                             Visibility="{Binding CanAddToLayout, Converter={StaticResource BoolToVisibility}}" />
                                     <Button Content="Pair" Margin="0,0,8,0" Style="{DynamicResource AccentButtonStyle}" Command="{Binding BeginPairCommand}"
                                             Visibility="{Binding CanPair, Converter={StaticResource BoolToVisibility}}" />
+                                    <Button Content="Unblock" Margin="0,0,8,0" Command="{Binding UnblockCommand}" ToolTip="Let this PC connect and pair again"
+                                            Visibility="{Binding IsBlocked, Converter={StaticResource BoolToVisibility}}" />
                                     <Button Style="{StaticResource SubtleButton}" Click="More_Click" ToolTip="More options">
                                         <TextBlock Text="&#xE712;" Style="{StaticResource Glyph}" />
                                         <Button.ContextMenu>
@@ -212,7 +214,10 @@
                                                 <MenuItem Header="Disconnect" Command="{Binding DisconnectCommand}" />
                                                 <MenuItem Header="Forget this PC" Command="{Binding ForgetCommand}" />
                                                 <Separator />
-                                                <MenuItem Header="Block this PC" Command="{Binding BlockCommand}" />
+                                                <MenuItem Header="Block this PC" Command="{Binding BlockCommand}"
+                                                          Visibility="{Binding CanBlock, Converter={StaticResource BoolToVisibility}}" />
+                                                <MenuItem Header="Unblock this PC" Command="{Binding UnblockCommand}"
+                                                          Visibility="{Binding IsBlocked, Converter={StaticResource BoolToVisibility}}" />
                                             </ContextMenu>
                                         </Button.ContextMenu>
                                     </Button>

@@ -343,6 +343,7 @@ public sealed class PeerItemViewModel : ObservableObject
             _host.UpdateLayout(l => l.Remove(Id));
             _host.Peers.Block(Id);
         });
+        UnblockCommand = new RelayCommand(() => _host.Peers.Unblock(Id));
         JumpCommand = new RelayCommand(() => _host.Engine.JumpTo(Id), () => _peer?.IsRoutable == true);
     }
 
@@ -371,7 +372,10 @@ public sealed class PeerItemViewModel : ObservableObject
     /// <summary>Approval was declined (by either side): offer to ask again.</summary>
     public bool CanAskAgain { get; private set; }
 
+    /// <summary>This PC blocked it (Unblock lets it connect again).</summary>
     public bool IsBlocked { get; private set; }
+
+    public bool CanBlock => !IsBlocked;
 
     public bool IsPairing
     {
@@ -417,6 +421,8 @@ public sealed class PeerItemViewModel : ObservableObject
 
     public ICommand BlockCommand { get; }
 
+    public ICommand UnblockCommand { get; }
+
     public ICommand JumpCommand { get; }
 
     public void Update(Peer peer, bool inLayout, bool trustedActive, bool blocked)
@@ -438,6 +444,7 @@ public sealed class PeerItemViewModel : ObservableObject
             (PeerState.Declined, _, _) => ("error", $"{peer.Name} didn't approve this PC"),
             (PeerState.NotApproved, _, _) => ("available", "You chose not to approve it for now"),
             (PeerState.IdentityMismatch, _, _) => ("error", "Refused: its identity changed. Forget it to pair again"),
+            (PeerState.Blocked, _, _) => ("error", $"{peer.Name} has blocked this PC"), // blocked over there, not here
             (PeerState.Connecting, _, _) => ("available", "Connecting…"),
             (PeerState.KeyMismatch, _, _) => ("error", "Security key doesn't match"),
             (PeerState.Unreachable, _, _) => ("error", "Can't reach this PC"),

@@ -396,19 +396,24 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
         if (Get(peerId) is { } peer)
         {
             peer.State = PeerState.Available;
+            peer.StatusMessage = null;
             peer.NextAttemptTicks = 0;
         }
 
         PeersChanged?.Invoke();
     }
 
-    /// <summary>Forgets a PC: stops auto-connecting and withdraws its approval (it can be paired again later).</summary>
+    /// <summary>
+    /// Forgets a PC: stops auto-connecting, withdraws its approval and lifts a block, so it shows up again as a PC
+    /// never seen before (it can be paired again later).
+    /// </summary>
     public void Forget(Guid peerId)
     {
         _settings.Update(s =>
         {
             s.KnownPeers.RemoveAll(k => k.Id == peerId);
             s.ApprovedPeers.RemoveAll(a => a.Id == peerId);
+            s.BlockedPeers.RemoveAll(b => b.Id == peerId);
         });
 
         lock (_gate)
@@ -1263,6 +1268,7 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
 
             peer.StatusMessage = reason;
             peer.NextAttemptTicks = Environment.TickCount64 + 1500;
+            peer.LastSeenUtc = DateTime.UtcNow; // it was there until now: a PC not found on the network stays listed a while
         }
 
         Log.Info($"Disconnected from {peer.Name}: {reason}");

@@ -92,6 +92,11 @@ public sealed class LinuxGuiTests
                 {
                     Peers = Status.Peers.Select(p => p.Id == request.Peer ? p with { Connected = true, Description = "connected", CanPair = false } : p).ToList(),
                 },
+                ControlCommand.Unblock => Status with
+                {
+                    Peers = Status.Peers.Select(p => p.Id == request.Peer ? p with { Blocked = false, Description = "seen on the network", CanPair = true } : p).ToList(),
+                    Blocked = Status.Blocked.Where(b => b.Id != request.Peer).ToList(),
+                },
                 _ => Status,
             };
             return Task.FromResult<ControlResponse?>(new ControlResponse(Status));
@@ -297,6 +302,33 @@ public sealed class LinuxGuiTests
         Assert.Single(model.Security.Blocked);
         Assert.Equal(3, model.Devices.Peers.Count);
         Assert.Equal("GAMING-PC", model.Devices.Peers[0].Name);
+    }
+
+    [Fact]
+    public async Task A_PC_blocked_here_can_be_unblocked_from_the_Devices_page()
+    {
+        var kitchen = Guid.NewGuid();
+        var service = new FakeService();
+        service.Status = service.Status! with
+        {
+            Peers = [.. service.Status.Peers, new PeerStatus(kitchen, "Kitchen PC", "192.168.1.50", false, "blocked: it can't connect to this PC", false) { Blocked = true }],
+            Blocked = [new BlockedStatus(kitchen, "Kitchen PC")],
+        };
+        var model = new MainViewModel(service, new FakeDesktop(), new FakeUpdates());
+        await model.RefreshAsync();
+
+        var item = model.Devices.Peers.Single(p => p.Id == kitchen);
+        Assert.True(item.Blocked);
+        Assert.False(item.ShowPair);
+        Assert.Equal("Blocked: it can't connect to this PC", item.Detail);
+        Assert.DoesNotContain(model.Devices.Peers, p => p.Id != kitchen && p.Blocked);
+
+        item.UnblockCommand.Execute(null);
+        await Task.Yield();
+        var unblock = service.Requests.Last();
+        Assert.Equal((ControlCommand.Unblock, kitchen), (unblock.Command, unblock.Peer));
+        Assert.False(item.Blocked);
+        Assert.True(item.ShowPair); // it can be paired again
     }
 
     [Fact]
@@ -592,7 +624,7 @@ public sealed class LinuxGuiTests
             window.MouseMove(Center(1) + new Vector(-50, 70)); // part way along, and below the row
             SaveFrame(window.CaptureRenderedFrame()!, "devices-dragging-off");
 
-            // It stays in its row: pulled down towards the Rows buttons under the grid, it doesn't follow.
+            // It stays inside the grid: pulled down towards the Rows buttons under its only row, it doesn't follow.
             var addRow = page.GetVisualDescendants().OfType<Button>().First(b => ReferenceEquals(b.Command, model.Devices.AddRowCommand));
             var below = addRow.TranslatePoint(new Point(addRow.Bounds.Width / 2, addRow.Bounds.Height / 2), window)!.Value;
             var button = Pixel(lifted, below);
@@ -604,20 +636,20 @@ public sealed class LinuxGuiTests
             Dispatcher.UIThread.RunJobs();
             Assert.Equal(sent, service.Requests.Count);
 
-            // With two rows, a PC dragged mostly downwards moves down its column, not diagonally.
+            // With two rows it goes wherever it's dragged: down and to the right lands on the place diagonally below.
             model.Devices.AddRowCommand.Execute(null);
             Dispatcher.UIThread.RunJobs();
             window.UpdateLayout();
             Assert.Equal((2, 3), (model.Devices.Rows, model.Devices.Columns));
             window.MouseDown(Center(0), MouseButton.Left);
             window.MouseMove(Center(0) + new Vector(0, 20));
-            window.MouseMove(Center(4) - new Vector(40, 0)); // below and a little right of it
-            Assert.True(model.Devices.Cells[3].IsDropTarget); // the place right below
-            Assert.False(model.Devices.Cells[4].IsDropTarget);
+            window.MouseMove(Center(4) - new Vector(40, 0)); // mostly over the place below and to the right
+            Assert.True(model.Devices.Cells[4].IsDropTarget);
+            Assert.False(model.Devices.Cells[3].IsDropTarget);
             window.MouseUp(Center(4) - new Vector(40, 0), MouseButton.Left);
             Dispatcher.UIThread.RunJobs();
             place = service.Requests.Last();
-            Assert.Equal((ControlCommand.Place, SelfId, 1, 0), (place.Command, place.Peer, place.Row, place.Column));
+            Assert.Equal((ControlCommand.Place, SelfId, 1, 1), (place.Command, place.Peer, place.Row, place.Column));
 
             // In a window too narrow for the grid, it shrinks to fit instead of the PCs covering each other, and
             // dragging still lands where the pointer is.

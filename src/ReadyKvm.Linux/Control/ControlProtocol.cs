@@ -182,6 +182,9 @@ internal sealed record PeerStatus(Guid Id, string Name, string? Address, bool Co
     public bool CanPair { get; init; }
 
     public bool InLayout { get; init; }
+
+    /// <summary>This PC blocked it: it can't connect until it's unblocked.</summary>
+    public bool Blocked { get; init; }
 }
 
 /// <summary>Where the PCs sit, as a grid shared by every PC.</summary>

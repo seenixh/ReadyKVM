@@ -160,12 +160,17 @@ internal sealed class ServiceControl(ReadyKvmHost host, LinuxPlatform platform, 
             ControlledBy = controller == Guid.Empty ? null : host.Peers.Get(controller)?.Name ?? "another PC",
             Peers = host.Peers.Peers
                 .Where(p => p.Id != host.LocalId)
-                .Select(p => new PeerStatus(p.Id, p.Name, p.Address?.ToString(), p.IsConnected, AppInfo.Describe(p),
-                    s.ApprovedPeers.Any(a => a.Id == p.Id) || s.KnownPeers.Any(k => k.Id == p.Id))
+                .Select(p =>
                 {
-                    CanPair = !p.IsConnected && p.Address is not null && !s.BlockedPeers.Any(b => b.Id == p.Id)
-                        && p.State is not (PeerState.Connecting or PeerState.IdentityMismatch or PeerState.Blocked),
-                    InLayout = host.Layout.Contains(p.Id),
+                    var blocked = s.BlockedPeers.Any(b => b.Id == p.Id);
+                    return new PeerStatus(p.Id, p.Name, p.Address?.ToString(), p.IsConnected, AppInfo.Describe(p, blocked),
+                        s.ApprovedPeers.Any(a => a.Id == p.Id) || s.KnownPeers.Any(k => k.Id == p.Id))
+                    {
+                        CanPair = !p.IsConnected && p.Address is not null && !blocked
+                            && p.State is not (PeerState.Connecting or PeerState.IdentityMismatch or PeerState.Blocked),
+                        InLayout = host.Layout.Contains(p.Id),
+                        Blocked = blocked,
+                    };
                 })
                 .ToList(),
             Approved = s.ApprovedPeers.Select(a => new ApprovedStatus(a.Id, a.Name, a.ApprovedUtc, a.PairingKey is not null)).ToList(),

@@ -127,7 +127,7 @@ internal static class Program
             string? lastReport = null;
             void Report()
             {
-                var report = string.Join("\n", host.Peers.Peers.Select(p => $"{p.Name}: {AppInfo.Describe(p)}"));
+                var report = string.Join("\n", host.Peers.Peers.Select(p => $"{p.Name}: {AppInfo.Describe(p, host.Peers.IsBlocked(p.Id))}"));
                 lock (reportGate)
                 {
                     if (report == lastReport)

@@ -294,6 +294,47 @@ public sealed class PeerManagerTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task An_unblocked_pc_can_connect_again()
+    {
+        var key = SecurityKey.Generate();
+        var (a, _) = Create("A", key, trusted: false);
+        var (b, settingsB) = Create("B", key, trusted: false);
+        Assert.Null(await a.ConnectManualAsync($"127.0.0.1:{b.ListenPort}"));
+        await BothConnected(a, b);
+
+        b.Block(a.Identity.MachineId);
+        await WaitUntil(() => a.Get(b.Identity.MachineId)?.IsConnected == false);
+        Assert.Equal(PeerState.Blocked, b.Get(a.Identity.MachineId)!.State);
+        Assert.NotNull(await a.ConnectManualAsync($"127.0.0.1:{b.ListenPort}"));
+
+        b.Unblock(a.Identity.MachineId);
+        Assert.Empty(settingsB.Current.BlockedPeers);
+        Assert.Equal(PeerState.Available, b.Get(a.Identity.MachineId)!.State);
+        Assert.Null(await a.ConnectManualAsync($"127.0.0.1:{b.ListenPort}"));
+        await BothConnected(a, b);
+    }
+
+    [Fact]
+    public async Task Forgetting_a_blocked_pc_lifts_the_block_too()
+    {
+        // Forget means this PC no longer remembers anything about it: it shows up again like a PC never seen before.
+        var key = SecurityKey.Generate();
+        var (a, _) = Create("A", key, trusted: false);
+        var (b, settingsB) = Create("B", key, trusted: false);
+        Assert.Null(await a.ConnectManualAsync($"127.0.0.1:{b.ListenPort}"));
+        await BothConnected(a, b);
+        b.Block(a.Identity.MachineId);
+        await WaitUntil(() => a.Get(b.Identity.MachineId)?.IsConnected == false);
+        Assert.Single(settingsB.Current.BlockedPeers);
+
+        b.Forget(a.Identity.MachineId);
+        Assert.Empty(settingsB.Current.BlockedPeers);
+        Assert.Null(b.Get(a.Identity.MachineId));
+        Assert.Null(await a.ConnectManualAsync($"127.0.0.1:{b.ListenPort}"));
+        await BothConnected(a, b);
+    }
+
+    [Fact]
     public async Task Leaving_the_trusted_network_drops_trusted_connections()
     {
         var trustedA = true;

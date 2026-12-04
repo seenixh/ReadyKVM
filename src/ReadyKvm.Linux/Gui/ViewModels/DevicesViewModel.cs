@@ -460,6 +460,7 @@ internal sealed class PeerItem : ViewModel
         });
         PairCommand = main.Act(PairAsync, () => PairKey.Trim().Length > 0);
         AddToLayoutCommand = main.Act(() => main.SendAsync(new ControlRequest(ControlCommand.Place) { Peer = Id }));
+        UnblockCommand = main.Act(() => main.SendAsync(new ControlRequest(ControlCommand.Unblock) { Peer = Id }));
     }
 
     public Guid Id { get; }
@@ -478,6 +479,9 @@ internal sealed class PeerItem : ViewModel
     public bool ShowPair => CanPair && !_pairing && !_confirming;
 
     public bool CanAddToLayout => _peer is { Connected: true, InLayout: false };
+
+    /// <summary>This PC blocked it: Unblock lets it connect and pair again.</summary>
+    public bool Blocked => _peer?.Blocked == true;
 
     public bool Confirming
     {
@@ -550,6 +554,8 @@ internal sealed class PeerItem : ViewModel
     public Command PairCommand { get; }
 
     public Command AddToLayoutCommand { get; }
+
+    public Command UnblockCommand { get; }
 
     internal void Update(PeerStatus peer)
     {

@@ -101,15 +101,16 @@ internal static class AppInfo
         }
     }
 
-    /// <summary>What another PC is doing, in a few words.</summary>
-    public static string Describe(Peer peer) => peer.State switch
+    /// <summary>What another PC is doing, in a few words. <paramref name="blockedHere"/>: this PC blocked it.</summary>
+    public static string Describe(Peer peer, bool blockedHere = false) => peer.State switch
     {
+        _ when blockedHere => "blocked: it can't connect to this PC",
         PeerState.Connected when peer.Suspended => $"connected, paused ({peer.SuspendReason ?? "paused"})",
         PeerState.Connected => $"connected ({peer.Address})",
         PeerState.Connecting => "connecting",
         PeerState.KeyMismatch => "uses a different security key",
         PeerState.Unreachable => "can't be reached",
-        PeerState.Blocked => "blocked",
+        PeerState.Blocked => $"{peer.Name} has blocked this PC", // over there: this PC didn't block it
         PeerState.AwaitingYourApproval or PeerState.AwaitingTheirApproval or PeerState.Declined or PeerState.NotApproved =>
             "wants to pair over a trusted network, which Linux doesn't support yet: use the security key instead",
         PeerState.IdentityMismatch => "refused: its identity changed since it was paired",

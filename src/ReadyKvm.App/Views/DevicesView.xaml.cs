@@ -26,8 +26,8 @@ public partial class DevicesView : UserControl
 
     private DevicesViewModel? ViewModel => DataContext as DevicesViewModel;
 
-    // Moving a PC in the layout: press on it, hold the button, drag it along its row or column to its new place and
-    // let go. The tile follows the pointer, drawn above the others.
+    // Moving a PC in the layout: press on it, hold the button, drag it to its new place and let go. The tile follows
+    // the pointer anywhere inside the grid, drawn above the others.
     private void Tile_MouseDown(object sender, MouseButtonEventArgs e)
     {
         if (sender is not Border { DataContext: LayoutCellViewModel { MachineId: Guid id } cell } tile)
@@ -129,7 +129,7 @@ public partial class DevicesView : UserControl
         ToolTipService.SetIsEnabled(drag.Tile, false);
     }
 
-    /// <summary>Moves the tile along its row or column with the pointer; returns the place it would land on.</summary>
+    /// <summary>Moves the tile with the pointer (inside the grid); returns the place it would land on.</summary>
     private FrameworkElement? Follow(Drag drag, Point pointer)
     {
         var moved = pointer - drag.Start;

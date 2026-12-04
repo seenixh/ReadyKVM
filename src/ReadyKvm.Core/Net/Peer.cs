@@ -14,6 +14,10 @@ public enum PeerState
     /// <summary>The handshake failed because the security keys differ.</summary>
     KeyMismatch,
     Unreachable,
+
+    /// <summary>
+    /// Blocked: by this PC (it's in the settings' blocked list), or by the other PC, which refused this one.
+    /// </summary>
     Blocked,
 
     /// <summary>It connected over the trusted network and is waiting for this PC's owner to approve it.</summary>

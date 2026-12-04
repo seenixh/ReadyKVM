@@ -26,8 +26,8 @@ internal partial class DevicesPage : UserControl
 
     private DevicesViewModel? Devices => DataContext as DevicesViewModel;
 
-    // Moving a PC in the layout: press on it, hold the button, drag it along its row or column to its new place and
-    // let go. The tile follows the pointer, drawn above the others.
+    // Moving a PC in the layout: press on it, hold the button, drag it to its new place and let go. The tile follows
+    // the pointer anywhere inside the grid, drawn above the others.
     private void Place_PointerPressed(object? sender, PointerPressedEventArgs e)
     {
         if (sender is not Control place || place.DataContext is not LayoutCellItem { HasMachine: true } cell
@@ -117,7 +117,7 @@ internal partial class DevicesPage : UserControl
         }
     }
 
-    /// <summary>Moves the tile along its row or column with the pointer; returns the place it would land on.</summary>
+    /// <summary>Moves the tile with the pointer (inside the grid); returns the place it would land on.</summary>
     private LayoutCellItem? Follow(Drag drag, Point pointer)
     {
         var moved = pointer - drag.Start;
