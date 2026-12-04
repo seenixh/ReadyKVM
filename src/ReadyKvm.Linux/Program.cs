@@ -76,6 +76,7 @@ internal static class Program
 
         Log.Initialize(Path.Combine(dataDir, "logs"));
         Log.Echo = Console.WriteLine;
+        CrashGuard.Install();
         Log.Info($"Ready KVM {AppInfo.Version} for Linux ({RuntimeInformation.OSDescription}, {Environment.GetEnvironmentVariable("XDG_CURRENT_DESKTOP") ?? "unknown desktop"}, {(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY") is null ? "X11" : "Wayland")})");
 
         using var platform = new LinuxPlatform(ScreenFile(dataDir));
@@ -164,10 +165,12 @@ internal static class Program
                 }
             }
 
+            CrashGuard.Stopping = true;
             Log.Info("Stopping Ready KVM");
         }
         finally
         {
+            CrashGuard.Stopping = true; // from here on, a stray error ends Ready KVM quietly instead of crashing it
             await stopUpdateChecks.CancelAsync().ConfigureAwait(false);
             await host.DisposeAsync().ConfigureAwait(false);
             TryDelete(statusFile);

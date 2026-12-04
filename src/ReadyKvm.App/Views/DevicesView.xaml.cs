@@ -5,11 +5,18 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using ReadyKvm.App.ViewModels;
+using ReadyKvm.Core.Layout;
 
 namespace ReadyKvm.App.Views;
 
 public partial class DevicesView : UserControl
 {
+    /// <summary>A tile's own background (see DevicesView.xaml): see-through, as Windows 11 cards are.</summary>
+    private const string TileBackground = "CardBackgroundFillColorSecondaryBrush";
+
+    /// <summary>A dragged tile's background: solid, so the PCs it passes over don't show through it.</summary>
+    private const string DraggedTileBackground = "SolidBackgroundFillColorQuarternaryBrush";
+
     private Drag? _drag;
 
     public DevicesView()
@@ -19,17 +26,17 @@ public partial class DevicesView : UserControl
 
     private DevicesViewModel? ViewModel => DataContext as DevicesViewModel;
 
-    // Moving a PC in the layout: press on it, hold the button, drag it to its new place and let go. The tile
-    // follows the pointer, drawn above the others.
+    // Moving a PC in the layout: press on it, hold the button, drag it along its row or column to its new place and
+    // let go. The tile follows the pointer, drawn above the others.
     private void Tile_MouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (sender is not Border { DataContext: LayoutCellViewModel { MachineId: Guid id } } tile)
+        if (sender is not Border { DataContext: LayoutCellViewModel { MachineId: Guid id } cell } tile)
         {
             return;
         }
 
         EndDrag();
-        _drag = new Drag(tile, id, e.GetPosition(LayoutItems));
+        _drag = new Drag(tile, cell, id, e.GetPosition(LayoutItems));
         tile.CaptureMouse();
         e.Handled = true;
     }
@@ -47,48 +54,24 @@ public partial class DevicesView : UserControl
             return;
         }
 
-        var offset = e.GetPosition(LayoutItems) - drag.Start;
+        var pointer = e.GetPosition(LayoutItems);
         if (!drag.Moving)
         {
-            if (Math.Abs(offset.X) < SystemParameters.MinimumHorizontalDragDistance
-                && Math.Abs(offset.Y) < SystemParameters.MinimumVerticalDragDistance)
+            var moved = pointer - drag.Start;
+            if (Math.Abs(moved.X) < SystemParameters.MinimumHorizontalDragDistance
+                && Math.Abs(moved.Y) < SystemParameters.MinimumVerticalDragDistance)
             {
                 return;
             }
 
-            drag.Moving = true;
-            if (ViewModel is { } devices)
-            {
-                devices.Dragging = true; // keep the tiles still under the pointer until it's dropped
-            }
-
-            // Draw it above everything it can pass over: the other PCs, the controls under them and the cards
-            // below (each holder in turn is lifted above its neighbours).
-            drag.Container = LayoutItems.ContainerFromElement(drag.Tile) as UIElement;
-            for (var holder = drag.Container; holder is not null && !ReferenceEquals(holder, this);
-                 holder = VisualTreeHelper.GetParent(holder) as UIElement)
-            {
-                if (VisualTreeHelper.GetParent(holder) is Panel)
-                {
-                    drag.Lifted.Add((holder, holder.ReadLocalValue(Panel.ZIndexProperty)));
-                    Panel.SetZIndex(holder, Math.Max(Panel.GetZIndex(holder), 1));
-                }
-            }
-
-            drag.Tile.RenderTransform = drag.Move;
-            drag.Tile.Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 6, Direction = 270, Opacity = 0.35 };
-            drag.Tile.Opacity = 1;
-            ToolTipService.SetIsEnabled(drag.Tile, false);
+            Lift(drag);
         }
 
-        drag.Move.X = offset.X;
-        drag.Move.Y = offset.Y;
-
-        var target = PlaceAt(e);
+        var target = Follow(drag, pointer);
         if (!ReferenceEquals(target, drag.Target))
         {
             Highlight(drag.Target, false);
-            drag.Target = target is not null && !ReferenceEquals(target, drag.Container) ? target : null;
+            drag.Target = target;
             Highlight(drag.Target, true);
         }
     }
@@ -100,12 +83,7 @@ public partial class DevicesView : UserControl
             return;
         }
 
-        var target = drag.Moving ? PlaceAt(e) : null; // where it's let go
-        if (ReferenceEquals(target, drag.Container))
-        {
-            target = null;
-        }
-
+        var target = drag.Moving ? Follow(drag, e.GetPosition(LayoutItems)) : null; // where it's let go
         EndDrag();
         e.Handled = true;
         if (target is { DataContext: LayoutCellViewModel place })
@@ -122,19 +100,53 @@ public partial class DevicesView : UserControl
         }
     }
 
-    /// <summary>The place in the layout under the pointer, if any.</summary>
-    private FrameworkElement? PlaceAt(MouseEventArgs e)
+    /// <summary>Picks the tile up: drawn solid, with a shadow, above everything it can pass over.</summary>
+    private void Lift(Drag drag)
     {
-        for (var i = 0; i < LayoutItems.Items.Count; i++)
+        drag.Moving = true;
+        if (ViewModel is { } devices)
         {
-            if (LayoutItems.ItemContainerGenerator.ContainerFromIndex(i) is FrameworkElement container
-                && new Rect(container.RenderSize).Contains(e.GetPosition(container)))
+            devices.Dragging = true; // keep the tiles still under the pointer until it's dropped
+        }
+
+        // Each holder in turn is lifted above its neighbours: the place above the other PCs, the grid above what's
+        // under it, and so on. (A Viewbox holds the grid through a plain visual, so walk visuals, not elements.)
+        drag.Container = LayoutItems.ContainerFromElement(drag.Tile) as FrameworkElement;
+        for (DependencyObject? holder = drag.Container; holder is not null && !ReferenceEquals(holder, this);
+             holder = VisualTreeHelper.GetParent(holder))
+        {
+            if (holder is UIElement element && VisualTreeHelper.GetParent(element) is Panel)
             {
-                return container;
+                drag.Lifted.Add((element, element.ReadLocalValue(Panel.ZIndexProperty)));
+                Panel.SetZIndex(element, Math.Max(Panel.GetZIndex(element), 1));
             }
         }
 
-        return null;
+        drag.Tile.RenderTransform = drag.Move;
+        drag.Tile.SetResourceReference(Border.BackgroundProperty, DraggedTileBackground);
+        drag.Tile.Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 6, Direction = 270, Opacity = 0.35 };
+        drag.Tile.Opacity = 1; // an offline PC's tile is faded: not while it's held
+        ToolTipService.SetIsEnabled(drag.Tile, false);
+    }
+
+    /// <summary>Moves the tile along its row or column with the pointer; returns the place it would land on.</summary>
+    private FrameworkElement? Follow(Drag drag, Point pointer)
+    {
+        var moved = pointer - drag.Start;
+        var size = drag.Container?.RenderSize ?? default;
+        var columns = Math.Max(ViewModel?.Columns ?? 1, 1);
+        var position = LayoutDrag.Follow(moved.X, moved.Y, drag.Cell.Row, drag.Cell.Column, ViewModel?.Rows ?? 1, columns, size.Width, size.Height);
+        drag.Move.X = position.OffsetX;
+        drag.Move.Y = position.OffsetY;
+        if (position.Row == drag.Cell.Row && position.Column == drag.Cell.Column)
+        {
+            return null;
+        }
+
+        return LayoutItems.ItemContainerGenerator.ContainerFromIndex((position.Row * columns) + position.Column) is FrameworkElement place
+            && place.DataContext is LayoutCellViewModel cell && cell.Row == position.Row && cell.Column == position.Column
+            ? place
+            : null;
     }
 
     /// <summary>Shows or hides the outline of where the dragged PC lands.</summary>
@@ -157,6 +169,7 @@ public partial class DevicesView : UserControl
 
         _drag = null;
         drag.Tile.ClearValue(RenderTransformProperty);
+        drag.Tile.SetResourceReference(Border.BackgroundProperty, TileBackground);
         drag.Tile.ClearValue(EffectProperty);
         drag.Tile.ClearValue(OpacityProperty);
         drag.Tile.ClearValue(ToolTipService.IsEnabledProperty);
@@ -195,9 +208,11 @@ public partial class DevicesView : UserControl
         }
     }
 
-    private sealed class Drag(Border tile, Guid id, Point start)
+    private sealed class Drag(Border tile, LayoutCellViewModel cell, Guid id, Point start)
     {
         public Border Tile { get; } = tile;
+
+        public LayoutCellViewModel Cell { get; } = cell;
 
         public Guid Id { get; } = id;
 
@@ -207,11 +222,11 @@ public partial class DevicesView : UserControl
 
         public bool Moving { get; set; }
 
-        public UIElement? Container { get; set; }
+        public FrameworkElement? Container { get; set; }
+
+        public FrameworkElement? Target { get; set; }
 
         /// <summary>What was lifted to draw the tile on top, and its own drawing order before.</summary>
         public List<(UIElement Holder, object ZIndex)> Lifted { get; } = [];
-
-        public FrameworkElement? Target { get; set; }
     }
 }

@@ -55,70 +55,72 @@
       <Border Classes="card" Padding="20,16" IsVisible="{Binding HasLayout}">
         <StackPanel>
           <TextBlock Classes="cardText" Margin="0"
-                     Text="Drag each PC to where it sits on your desk: press on it, hold the button and let go on its new place. Push the pointer past a screen's edge and it moves to the PC on that side." />
-          <!-- not clipped: a PC being dragged can leave the grid -->
-          <ItemsControl Name="LayoutItems" ItemsSource="{Binding Cells}" HorizontalAlignment="Center" Margin="0,14,0,0"
-                        ClipToBounds="False">
-            <ItemsControl.ItemsPanel>
-              <ItemsPanelTemplate>
-                <UniformGrid x:DataType="vm:DevicesViewModel" Rows="{Binding Rows}" Columns="{Binding Columns}" />
-              </ItemsPanelTemplate>
-            </ItemsControl.ItemsPanel>
-            <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="vm:LayoutCellItem">
-                <Panel Classes="place" Width="156" Height="130" Margin="5"
-                       PointerPressed="Place_PointerPressed" PointerMoved="Place_PointerMoved"
-                       PointerReleased="Place_PointerReleased" PointerCaptureLost="Place_CaptureLost">
-                  <!-- an empty place -->
-                  <Rectangle RadiusX="10" RadiusY="10" Stroke="{DynamicResource TileEmptyStroke}" StrokeThickness="1.5"
-                             StrokeDashArray="4,3" IsVisible="{Binding IsEmpty}" />
-                  <TextBlock Text="Empty spot" FontSize="12" Foreground="{DynamicResource SecondaryText}"
-                             HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding IsEmpty}" />
+                     Text="Drag each PC along its row or column to where it sits on your desk: press on it, hold the button and let go on its new place. Push the pointer past a screen's edge and it moves to the PC on that side." />
+          <!-- Shrinks the whole layout when the window is too narrow for it, so PCs never overlap. Not clipped: a
+               dragged PC's shadow reaches past the grid. -->
+          <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Center" Margin="0,14,0,0" ClipToBounds="False">
+            <ItemsControl Name="LayoutItems" ItemsSource="{Binding Cells}" ClipToBounds="False">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <UniformGrid x:DataType="vm:DevicesViewModel" Rows="{Binding Rows}" Columns="{Binding Columns}" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:LayoutCellItem">
+                  <Panel Classes="place" Width="156" Height="130" Margin="5"
+                         PointerPressed="Place_PointerPressed" PointerMoved="Place_PointerMoved"
+                         PointerReleased="Place_PointerReleased" PointerCaptureLost="Place_CaptureLost">
+                    <!-- an empty place -->
+                    <Rectangle RadiusX="10" RadiusY="10" Stroke="{DynamicResource TileEmptyStroke}" StrokeThickness="1.5"
+                               StrokeDashArray="4,3" IsVisible="{Binding IsEmpty}" />
+                    <TextBlock Text="Empty spot" FontSize="12" Foreground="{DynamicResource SecondaryText}"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding IsEmpty}" />
 
-                  <!-- a PC -->
-                  <Border Classes="tile" Classes.offline="{Binding IsOffline}"
-                          IsVisible="{Binding HasMachine}" ToolTip.Tip="Drag to move it">
-                    <Grid RowDefinitions="*,Auto,Auto">
-                      <Border Classes="screen" Classes.self="{Binding IsSelf}" Classes.online="{Binding IsPeerOnline}">
-                        <Panel>
-                          <Path Classes="icon" Data="{StaticResource IconDevices}" />
-                          <Border Classes="chip" Background="#40FFFFFF" HorizontalAlignment="Left" IsVisible="{Binding IsSelf}">
-                            <TextBlock Text="This PC" Foreground="White" />
-                          </Border>
-                          <Border Classes="chip" Background="#F2FFFFFF" HorizontalAlignment="Right" IsVisible="{Binding HasPointer}"
-                                  ToolTip.Tip="The pointer is on this PC">
-                            <StackPanel Orientation="Horizontal" Spacing="3">
-                              <Path Classes="icon" Data="{StaticResource IconPointer}" Width="9" Height="9" Stroke="#202020"
-                                    StrokeThickness="2" />
-                              <TextBlock Text="Pointer" FontSize="10" Foreground="#202020" />
-                            </StackPanel>
-                          </Border>
-                        </Panel>
-                      </Border>
-                      <Grid Grid.Row="1" ColumnDefinitions="*,Auto" Margin="2,7,0,0">
-                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
-                                   VerticalAlignment="Center" />
-                        <Button Grid.Column="1" Classes="plain" Margin="4,0,0,0"
-                                Command="{Binding RemoveCommand}" IsVisible="{Binding CanRemove}"
-                                ToolTip.Tip="Take it out of the layout">
-                          <Path Classes="icon" Data="{StaticResource IconClose}" />
-                        </Button>
+                    <!-- a PC -->
+                    <Border Classes="tile" Classes.offline="{Binding IsOffline}"
+                            IsVisible="{Binding HasMachine}" ToolTip.Tip="Drag to move it">
+                      <Grid RowDefinitions="*,Auto,Auto">
+                        <Border Classes="screen" Classes.self="{Binding IsSelf}" Classes.online="{Binding IsPeerOnline}">
+                          <Panel>
+                            <Path Classes="icon" Data="{StaticResource IconDevices}" />
+                            <Border Classes="chip" Background="#40FFFFFF" HorizontalAlignment="Left" IsVisible="{Binding IsSelf}">
+                              <TextBlock Text="This PC" Foreground="White" />
+                            </Border>
+                            <Border Classes="chip" Background="#F2FFFFFF" HorizontalAlignment="Right" IsVisible="{Binding HasPointer}"
+                                    ToolTip.Tip="The pointer is on this PC">
+                              <StackPanel Orientation="Horizontal" Spacing="3">
+                                <Path Classes="icon" Data="{StaticResource IconPointer}" Width="9" Height="9" Stroke="#202020"
+                                      StrokeThickness="2" />
+                                <TextBlock Text="Pointer" FontSize="10" Foreground="#202020" />
+                              </StackPanel>
+                            </Border>
+                          </Panel>
+                        </Border>
+                        <Grid Grid.Row="1" ColumnDefinitions="*,Auto" Margin="2,7,0,0">
+                          <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                                     VerticalAlignment="Center" />
+                          <Button Grid.Column="1" Classes="plain" Margin="4,0,0,0"
+                                  Command="{Binding RemoveCommand}" IsVisible="{Binding CanRemove}"
+                                  ToolTip.Tip="Take it out of the layout">
+                            <Path Classes="icon" Data="{StaticResource IconClose}" />
+                          </Button>
+                        </Grid>
+                        <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="6" Margin="2,2,0,0">
+                          <Ellipse Classes="dot" Classes.good="{Binding IsOnline}" Classes.warn="{Binding IsPaused}"
+                                   Width="7" Height="7" />
+                          <TextBlock Text="{Binding Detail}" FontSize="11" MaxWidth="118" TextTrimming="CharacterEllipsis"
+                                     Foreground="{DynamicResource SecondaryText}" />
+                        </StackPanel>
                       </Grid>
-                      <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="6" Margin="2,2,0,0">
-                        <Ellipse Classes="dot" Classes.good="{Binding IsOnline}" Classes.warn="{Binding IsPaused}"
-                                 Width="7" Height="7" />
-                        <TextBlock Text="{Binding Detail}" FontSize="11" MaxWidth="118" TextTrimming="CharacterEllipsis"
-                                   Foreground="{DynamicResource SecondaryText}" />
-                      </StackPanel>
-                    </Grid>
-                  </Border>
+                    </Border>
 
-                  <!-- where the dragged PC lands (over a PC already there: they swap) -->
-                  <Border Classes="dropSpot" IsVisible="{Binding IsDropTarget}" />
-                </Panel>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
+                    <!-- where the dragged PC lands (over a PC already there: they swap) -->
+                    <Border Classes="dropSpot" IsVisible="{Binding IsDropTarget}" />
+                  </Panel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </Viewbox>
 
           <Border Classes="divider" />
           <WrapPanel>

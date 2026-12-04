@@ -589,22 +589,69 @@ public sealed class LinuxGuiTests
             var lifted = window.CaptureRenderedFrame()!;
             SaveFrame(lifted, "devices-dragging");
             Assert.Equal(dragged, Pixel(lifted, At(1)));
-            window.MouseMove(Center(1) + new Vector(-50, 70)); // half over a gap and below the grid: still whole
+            window.MouseMove(Center(1) + new Vector(-50, 70)); // part way along, and below the row
             SaveFrame(window.CaptureRenderedFrame()!, "devices-dragging-off");
 
-            // ... and above what's under the grid (the Rows buttons) and the next card (Rename).
-            foreach (var command in new[] { model.Devices.AddRowCommand, model.Devices.RenameCommand })
-            {
-                var button = page.GetVisualDescendants().OfType<Button>().First(b => ReferenceEquals(b.Command, command));
-                var over = button.TranslatePoint(new Point(button.Bounds.Width / 2, button.Bounds.Height / 2), window)!.Value;
-                Assert.False(Alike(dragged, Pixel(lifted, over)));
-                window.MouseMove(Center(0) + (over - At(0)));
-                Assert.True(Alike(dragged, Pixel(window.CaptureRenderedFrame()!, over)));
-            }
+            // It stays in its row: pulled down towards the Rows buttons under the grid, it doesn't follow.
+            var addRow = page.GetVisualDescendants().OfType<Button>().First(b => ReferenceEquals(b.Command, model.Devices.AddRowCommand));
+            var below = addRow.TranslatePoint(new Point(addRow.Bounds.Width / 2, addRow.Bounds.Height / 2), window)!.Value;
+            var button = Pixel(lifted, below);
+            Assert.False(Alike(dragged, button));
+            window.MouseMove(Center(0) + (below - At(0)));
+            Assert.True(Alike(button, Pixel(window.CaptureRenderedFrame()!, below)));
 
             window.MouseUp(Center(0), MouseButton.Left); // let go where it started: nothing moves
             Dispatcher.UIThread.RunJobs();
             Assert.Equal(sent, service.Requests.Count);
+
+            // With two rows, a PC dragged mostly downwards moves down its column, not diagonally.
+            model.Devices.AddRowCommand.Execute(null);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Assert.Equal((2, 3), (model.Devices.Rows, model.Devices.Columns));
+            window.MouseDown(Center(0), MouseButton.Left);
+            window.MouseMove(Center(0) + new Vector(0, 20));
+            window.MouseMove(Center(4) - new Vector(40, 0)); // below and a little right of it
+            Assert.True(model.Devices.Cells[3].IsDropTarget); // the place right below
+            Assert.False(model.Devices.Cells[4].IsDropTarget);
+            window.MouseUp(Center(4) - new Vector(40, 0), MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+            place = service.Requests.Last();
+            Assert.Equal((ControlCommand.Place, SelfId, 1, 0), (place.Command, place.Peer, place.Row, place.Column));
+
+            // In a window too narrow for the grid, it shrinks to fit instead of the PCs covering each other, and
+            // dragging still lands where the pointer is.
+            model.Devices.AddColumnCommand.Execute(null);
+            Dispatcher.UIThread.RunJobs();
+            window.Close();
+            window = new MainWindow(model) { Width = 820, Height = 900 }; // its narrowest (a size set before it shows)
+            Assert.Equal(820, window.MinWidth);
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            items = window.GetVisualDescendants().OfType<ReadyKvm.Linux.Gui.Pages.DevicesPage>().Single().FindControl<ItemsControl>("LayoutItems")!;
+            Assert.Equal(4, model.Devices.Columns);
+            Rect Bounds(int index)
+            {
+                var container = items.ContainerFromIndex(index)!;
+                var topLeft = container.TranslatePoint(default, window)!.Value;
+                var bottomRight = container.TranslatePoint(new Point(container.Bounds.Width, container.Bounds.Height), window)!.Value;
+                return new Rect(topLeft, bottomRight);
+            }
+
+            for (var i = 0; i < 3; i++)
+            {
+                Assert.True(Bounds(i).Right <= Bounds(i + 1).X + 0.5, $"place {i} overlaps place {i + 1}");
+            }
+
+            Assert.True(Bounds(0).Width < 160); // shrunk
+            SaveFrame(window.CaptureRenderedFrame()!, "devices-narrow");
+            window.MouseDown(Center(1), MouseButton.Left);
+            window.MouseMove(Center(1) + new Vector(10, 0));
+            window.MouseMove(Center(2));
+            Assert.True(model.Devices.Cells[2].IsDropTarget);
+            window.MouseUp(Center(1), MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
             window.Close();
         }, CancellationToken.None);
     }

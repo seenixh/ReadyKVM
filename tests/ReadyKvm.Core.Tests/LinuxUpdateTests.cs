@@ -229,4 +229,65 @@ public sealed class LinuxUpdateTests : IDisposable
         Assert.DoesNotContain("\n", json);
         Assert.Equal(request, JsonSerializer.Deserialize<ControlRequest>(json, ControlProtocol.Json));
     }
+
+    // ---- stopping without a crash ----------------------------------------------------------------------------
+
+    [Fact]
+    public void An_error_while_stopping_ends_Ready_KVM_quietly_instead_of_crashing()
+    {
+        Exception error;
+        try
+        {
+            throw new ObjectDisposedException("engine");
+        }
+        catch (ObjectDisposedException ex)
+        {
+            error = ex;
+        }
+
+        // While stopping: logged with its details, then a normal exit (no crash, so no crash report on the desktop).
+        int? exitCode = null;
+        var logged = ReadyKvm.Linux.CrashGuard.Handle(error, stopping: true, code => exitCode = code);
+        Assert.Equal(0, exitCode);
+        Assert.Contains("While stopping", logged);
+        Assert.Contains("ObjectDisposedException", logged);
+        Assert.Contains(nameof(An_error_while_stopping_ends_Ready_KVM_quietly_instead_of_crashing), logged); // where it happened
+
+        // While running: logged in full for "Recent activity", and the crash goes ahead (systemd starts it again).
+        exitCode = null;
+        logged = ReadyKvm.Linux.CrashGuard.Handle(error, stopping: false, code => exitCode = code);
+        Assert.Null(exitCode);
+        Assert.StartsWith("Ready KVM stopped on an unexpected error: System.ObjectDisposedException", logged);
+    }
+
+    [Fact]
+    public void The_installer_ends_an_old_service_outright_because_it_could_crash_while_stopping()
+    {
+        var script = File.ReadAllText(Path.Combine(RepositoryRoot(), "linux", "install.sh"));
+
+        // Installing and uninstalling both stop the service through stop_service, before anything is replaced.
+        var install = script.IndexOf("say \"Installing Ready KVM...\"", StringComparison.Ordinal);
+        Assert.True(install > 0);
+        Assert.Equal(install, script.IndexOf("say \"Installing Ready KVM...\"\nstop_service\n", StringComparison.Ordinal));
+        Assert.Contains("--uninstall\" ]; then\n    stop_service\n", script);
+        Assert.DoesNotContain("disable --now", script);
+
+        // Up to 0.8.2 it's ended outright (no crash, so no report); later versions stop normally.
+        Assert.Contains("systemctl --user kill --signal=SIGKILL \"$unit\"", script);
+        Assert.Contains("[ \"$1\" -eq 0 ] && { [ \"$2\" -lt 8 ] || { [ \"$2\" -eq 8 ] && [ \"$3\" -le 2 ]; }; }", script);
+        Assert.Contains("version 2>/dev/null", script);
+    }
+
+    private static string RepositoryRoot()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "ReadyKvm.slnx")))
+            {
+                return dir.FullName;
+            }
+        }
+
+        throw new DirectoryNotFoundException("The repository wasn't found above the tests' folder.");
+    }
 }

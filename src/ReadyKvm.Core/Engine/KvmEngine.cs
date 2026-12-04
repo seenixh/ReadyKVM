@@ -944,7 +944,7 @@ public sealed class KvmEngine : IDisposable
 
         if (vk == VkP)
         {
-            ThreadPool.QueueUserWorkItem(_ => PauseToggleRequested?.Invoke());
+            ThreadPool.QueueUserWorkItem(_ => Raise(PauseToggleRequested, "the pause shortcut"));
             return true;
         }
 
@@ -1360,9 +1360,25 @@ public sealed class KvmEngine : IDisposable
         }
     }
 
-    private void RaiseStateChanged() => ThreadPool.QueueUserWorkItem(_ => StateChanged?.Invoke());
+    private void RaiseStateChanged() => ThreadPool.QueueUserWorkItem(_ => Raise(StateChanged, "a change of state"));
 
-    private void RaiseCursorArrived() => ThreadPool.QueueUserWorkItem(_ => CursorArrived?.Invoke());
+    private void RaiseCursorArrived() => ThreadPool.QueueUserWorkItem(_ => Raise(CursorArrived, "the pointer arriving"));
+
+    /// <summary>
+    /// Tells the listeners on a pool thread. An error there would end the whole app, and listeners can trip over
+    /// something being shut down (as PCs disconnect while it stops), so it's logged instead.
+    /// </summary>
+    private static void Raise(Action? listeners, string what)
+    {
+        try
+        {
+            listeners?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Handling {what} failed: {ex.GetType().Name}: {ex.Message}");
+        }
+    }
 
     private sealed class InlineProgress(Action<double> report) : IProgress<double>
     {

@@ -71,8 +71,8 @@ only, so you can pair several PCs, each with its own key, and nobody's key chang
 (another network, or one that hides from broadcasts) can be added with *Connect by address*. If you turned
 on Ubuntu's firewall, allow Ready KVM with `sudo ufw allow 51900/tcp && sudo ufw allow 51901/udp`.
 
-**Arrange.** *Devices* shows the layout every PC shares: press on a PC's tile, hold the button and drag it to
-where that PC sits on your desk, add or remove rows and columns, and turn on wrap-around. Changes reach
+**Arrange.** *Devices* shows the layout every PC shares: press on a PC's tile, hold the button and drag it along
+its row or column to where that PC sits on your desk, add or remove rows and columns, and turn on wrap-around. Changes reach
 the other PCs straight away, Windows ones included.
 
 **Use this PC's mouse and keyboard.** Push the pointer past the screen edge that has another PC beside it in
@@ -283,7 +283,7 @@ src/ReadyKvm.Linux     the readykvm command: uinput virtual devices, key mapping
                        capture portal with an EI receiver, X11 XInput 2),
                        the control socket, the updater, and the window (Avalonia, in Gui/)
 linux/                 Linux installer, systemd user service, app menu entry and package script
-tests/ReadyKvm.Core.Tests  250 unit and loopback integration tests (the Linux window's pages are drawn off-screen,
+tests/ReadyKvm.Core.Tests  256 unit and loopback integration tests (the Linux window's pages are drawn off-screen,
                        the Wayland edge capture runs against a pretend Wayland desktop, and the GNOME capture
                        against a pretend input capture portal and EI server)
 ```

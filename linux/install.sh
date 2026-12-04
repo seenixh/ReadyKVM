@@ -41,6 +41,24 @@ refresh_menu() {
     fi
 }
 
+# Ready KVM 0.8.2 and older could crash while being stopped: harmless, but the desktop showed a crash report (KDE
+# did at every update). Those are ended outright instead; they save their settings as they change.
+crashes_when_stopped() {
+    installed_version=$("$app_dir/readykvm" version 2>/dev/null |
+        sed -n 's/^Ready KVM \([0-9][0-9]*\)\.\([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2 \3/p')
+    [ -n "$installed_version" ] || return 1
+    set -- $installed_version
+    [ "$1" -eq 0 ] && { [ "$2" -lt 8 ] || { [ "$2" -eq 8 ] && [ "$3" -le 2 ]; }; }
+}
+stop_service() {
+    user_systemd || return 0
+    if systemctl --user is-active --quiet "$unit" && crashes_when_stopped; then
+        systemctl --user kill --signal=SIGKILL "$unit" >/dev/null 2>&1 || true
+    fi
+    systemctl --user stop "$unit" >/dev/null 2>&1 || true
+    systemctl --user reset-failed "$unit" >/dev/null 2>&1 || true
+}
+
 updating=false
 if [ "${1:-}" = "--update" ]; then
     updating=true
@@ -54,8 +72,9 @@ fi
 
 # ---- uninstall ---------------------------------------------------------------------------------------------
 if [ "${1:-}" = "--uninstall" ]; then
+    stop_service
     if user_systemd; then
-        systemctl --user disable --now "$unit" >/dev/null 2>&1 || true
+        systemctl --user disable "$unit" >/dev/null 2>&1 || true
     fi
     rm -f "$unit_dir/$unit" "$bin_dir/readykvm" "$menu_file"
     for dir in $icon_dirs; do rm -f "$dir/readykvm.png" "$dir/readykvm.svg"; done
@@ -95,9 +114,7 @@ put() { # put SOURCE TARGET MODE
 }
 
 say "Installing Ready KVM..."
-if user_systemd; then
-    systemctl --user stop "$unit" >/dev/null 2>&1 || true
-fi
+stop_service
 mkdir -p "$app_dir" "$bin_dir" "$unit_dir" "$data_home/applications"
 put "$here/readykvm" "$app_dir/readykvm" 755
 for lib in "$here"/*.so; do

@@ -17,102 +17,110 @@
         <TextBlock Text="Layout" Style="{StaticResource SectionHeader}" />
         <Border Style="{StaticResource Card}" Padding="20,18">
             <StackPanel>
-                <ItemsControl x:Name="LayoutItems" ItemsSource="{Binding Cells}" HorizontalAlignment="Center">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <UniformGrid Rows="{Binding Rows}" Columns="{Binding Columns}" />
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <Grid Width="172" Height="130" Margin="6" Background="Transparent">
-                                <Rectangle RadiusX="10" RadiusY="10" StrokeThickness="1.5" StrokeDashArray="4 3" Opacity="0.5"
-                                           Stroke="{DynamicResource ControlStrongStrokeColorDefaultBrush}"
-                                           Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVisibility}}" />
-                                <TextBlock Text="Empty spot" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                           Foreground="{DynamicResource TextFillColorTertiaryBrush}"
-                                           Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVisibility}}" />
+                <!-- Shrinks the whole layout when the window is too narrow for it, so PCs never overlap. -->
+                <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Center">
+                    <ItemsControl x:Name="LayoutItems" ItemsSource="{Binding Cells}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <UniformGrid Rows="{Binding Rows}" Columns="{Binding Columns}" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Width="172" Height="130" Margin="6" Background="Transparent">
+                                    <Rectangle RadiusX="10" RadiusY="10" StrokeThickness="1.5" StrokeDashArray="4 3" Opacity="0.5"
+                                               Stroke="{DynamicResource ControlStrongStrokeColorDefaultBrush}"
+                                               Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVisibility}}" />
+                                    <TextBlock Text="Empty spot" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                               Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVisibility}}" />
 
-                                <Border x:Name="Tile" CornerRadius="10" BorderThickness="1" Padding="10" Cursor="SizeAll"
-                                        Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}"
-                                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
-                                        Visibility="{Binding HasMachine, Converter={StaticResource BoolToVisibility}}"
-                                        ToolTip="Drag to rearrange. Right-click for options."
-                                        PreviewMouseLeftButtonDown="Tile_MouseDown" MouseMove="Tile_MouseMove"
-                                        MouseLeftButtonUp="Tile_MouseUp" LostMouseCapture="Tile_LostMouseCapture">
-                                    <Border.ContextMenu>
-                                        <ContextMenu>
-                                            <MenuItem Header="Move pointer here" Command="{Binding JumpCommand}" />
-                                            <MenuItem Header="Remove from layout" Command="{Binding RemoveCommand}" />
-                                        </ContextMenu>
-                                    </Border.ContextMenu>
-                                    <Grid>
-                                        <Grid.RowDefinitions>
-                                            <RowDefinition Height="*" />
-                                            <RowDefinition Height="Auto" />
-                                            <RowDefinition Height="Auto" />
-                                        </Grid.RowDefinitions>
-                                        <Border x:Name="Screen" CornerRadius="6" Background="{DynamicResource ControlAltFillColorSecondaryBrush}">
-                                            <Grid>
-                                                <TextBlock x:Name="ScreenGlyph" Text="&#xE7F4;" Style="{StaticResource Glyph}" FontSize="20"
+                                    <Border x:Name="Tile" CornerRadius="10" BorderThickness="1" Padding="10" Cursor="SizeAll"
+                                            Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}"
+                                            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                            Visibility="{Binding HasMachine, Converter={StaticResource BoolToVisibility}}"
+                                            ToolTip="Drag to rearrange. Right-click for options."
+                                            PreviewMouseLeftButtonDown="Tile_MouseDown" MouseMove="Tile_MouseMove"
+                                            MouseLeftButtonUp="Tile_MouseUp" LostMouseCapture="Tile_LostMouseCapture">
+                                        <Border.ContextMenu>
+                                            <ContextMenu>
+                                                <MenuItem Header="Move pointer here" Command="{Binding JumpCommand}" />
+                                                <MenuItem Header="Remove from layout" Command="{Binding RemoveCommand}" />
+                                            </ContextMenu>
+                                        </Border.ContextMenu>
+                                        <Grid>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="*" />
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+                                            <Border x:Name="Screen" CornerRadius="6" Background="{DynamicResource ControlAltFillColorSecondaryBrush}">
+                                                <Grid>
+                                                    <TextBlock x:Name="ScreenGlyph" Text="&#xE7F4;" Style="{StaticResource Glyph}" FontSize="20"
+                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                    <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="5" CornerRadius="8" Padding="6,1"
+                                                            Background="#40FFFFFF" Visibility="{Binding IsSelf, Converter={StaticResource BoolToVisibility}}">
+                                                        <TextBlock Text="This PC" FontSize="10" Foreground="White" />
+                                                    </Border>
+                                                    <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="5" CornerRadius="8" Padding="5,1"
+                                                            Background="#F2FFFFFF" Visibility="{Binding HasPointer, Converter={StaticResource BoolToVisibility}}"
+                                                            ToolTip="The pointer is on this PC">
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <TextBlock Text="&#xE962;" Style="{StaticResource Glyph}" FontSize="10" Foreground="#202020" />
+                                                            <TextBlock Text="Pointer" FontSize="10" Margin="3,0,0,0" Foreground="#202020" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                </Grid>
+                                            </Border>
+                                            <TextBlock Grid.Row="1" Text="{Binding Name}" FontWeight="SemiBold" Margin="2,8,0,0" TextTrimming="CharacterEllipsis"
+                                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                            <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="2,2,0,0">
+                                                <Ellipse x:Name="Dot" Width="7" Height="7" VerticalAlignment="Center" Fill="{DynamicResource SystemFillColorNeutralBrush}" />
+                                                <TextBlock Text="{Binding Detail}" FontSize="11" Margin="6,0,0,0" MaxWidth="132" TextTrimming="CharacterEllipsis"
                                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                                <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="5" CornerRadius="8" Padding="6,1"
-                                                        Background="#40FFFFFF" Visibility="{Binding IsSelf, Converter={StaticResource BoolToVisibility}}">
-                                                    <TextBlock Text="This PC" FontSize="10" Foreground="White" />
-                                                </Border>
-                                                <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="5" CornerRadius="8" Padding="5,1"
-                                                        Background="#F2FFFFFF" Visibility="{Binding HasPointer, Converter={StaticResource BoolToVisibility}}"
-                                                        ToolTip="The pointer is on this PC">
-                                                    <StackPanel Orientation="Horizontal">
-                                                        <TextBlock Text="&#xE962;" Style="{StaticResource Glyph}" FontSize="10" Foreground="#202020" />
-                                                        <TextBlock Text="Pointer" FontSize="10" Margin="3,0,0,0" Foreground="#202020" />
-                                                    </StackPanel>
-                                                </Border>
-                                            </Grid>
-                                        </Border>
-                                        <TextBlock Grid.Row="1" Text="{Binding Name}" FontWeight="SemiBold" Margin="2,8,0,0" TextTrimming="CharacterEllipsis"
-                                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-                                        <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="2,2,0,0">
-                                            <Ellipse x:Name="Dot" Width="7" Height="7" VerticalAlignment="Center" Fill="{DynamicResource SystemFillColorNeutralBrush}" />
-                                            <TextBlock Text="{Binding Detail}" FontSize="11" Margin="6,0,0,0" MaxWidth="132" TextTrimming="CharacterEllipsis"
-                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                        </StackPanel>
-                                    </Grid>
-                                </Border>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
 
-                                <!-- Where the dragged PC lands (over a PC already there: they swap). -->
-                                <Grid x:Name="DropSpot" Visibility="Collapsed" IsHitTestVisible="False">
-                                    <Border CornerRadius="10" Opacity="0.15" Background="{DynamicResource AccentFillColorDefaultBrush}" />
-                                    <Border CornerRadius="10" BorderThickness="2" BorderBrush="{DynamicResource AccentFillColorDefaultBrush}" />
+                                    <!-- Where the dragged PC lands (over a PC already there: they swap). -->
+                                    <Grid x:Name="DropSpot" Visibility="Collapsed" IsHitTestVisible="False">
+                                        <Border CornerRadius="10" Opacity="0.15" Background="{DynamicResource AccentFillColorDefaultBrush}" />
+                                        <Border CornerRadius="10" BorderThickness="2" BorderBrush="{DynamicResource AccentFillColorDefaultBrush}" />
+                                    </Grid>
                                 </Grid>
-                            </Grid>
-                            <DataTemplate.Triggers>
-                                <DataTrigger Binding="{Binding Kind}" Value="self">
-                                    <Setter TargetName="Screen" Property="Background" Value="{StaticResource BrandGradient}" />
-                                    <Setter TargetName="ScreenGlyph" Property="Foreground" Value="White" />
-                                    <Setter TargetName="Dot" Property="Fill" Value="{DynamicResource SystemFillColorSuccessBrush}" />
-                                </DataTrigger>
-                                <DataTrigger Binding="{Binding Kind}" Value="online">
-                                    <Setter TargetName="Screen" Property="Background" Value="{StaticResource PeerScreen}" />
-                                    <Setter TargetName="ScreenGlyph" Property="Foreground" Value="White" />
-                                    <Setter TargetName="Dot" Property="Fill" Value="{DynamicResource SystemFillColorSuccessBrush}" />
-                                </DataTrigger>
-                                <DataTrigger Binding="{Binding Kind}" Value="paused">
-                                    <Setter TargetName="ScreenGlyph" Property="Text" Value="&#xE7FC;" />
-                                    <Setter TargetName="Dot" Property="Fill" Value="{DynamicResource SystemFillColorCautionBrush}" />
-                                </DataTrigger>
-                                <DataTrigger Binding="{Binding Kind}" Value="offline">
-                                    <Setter TargetName="Tile" Property="Opacity" Value="0.6" />
-                                </DataTrigger>
-                            </DataTemplate.Triggers>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding Kind}" Value="self">
+                                        <Setter TargetName="Screen" Property="Background" Value="{StaticResource BrandGradient}" />
+                                        <Setter TargetName="ScreenGlyph" Property="Foreground" Value="White" />
+                                        <Setter TargetName="Dot" Property="Fill" Value="{DynamicResource SystemFillColorSuccessBrush}" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Kind}" Value="online">
+                                        <Setter TargetName="Screen" Property="Background" Value="{StaticResource PeerScreen}" />
+                                        <Setter TargetName="ScreenGlyph" Property="Foreground" Value="White" />
+                                        <Setter TargetName="Dot" Property="Fill" Value="{DynamicResource SystemFillColorSuccessBrush}" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Kind}" Value="paused">
+                                        <Setter TargetName="ScreenGlyph" Property="Text" Value="&#xE7FC;" />
+                                        <Setter TargetName="Dot" Property="Fill" Value="{DynamicResource SystemFillColorCautionBrush}" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Kind}" Value="offline">
+                                        <Setter TargetName="Tile" Property="Opacity" Value="0.6" />
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Viewbox>
 
                 <Rectangle Height="1" Margin="0,16,0,12" Fill="{DynamicResource DividerStrokeColorDefaultBrush}" />
 
+                <!-- In a narrow window the switch's label wraps onto more lines instead of running over Rows. -->
                 <Grid>
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
                         <TextBlock Text="Columns" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                         <Button Style="{StaticResource SubtleButton}" Command="{Binding RemoveColumnCommand}" Margin="8,0,0,0" ToolTip="Remove a column">
                             <TextBlock Text="&#xE738;" Style="{StaticResource Glyph}" FontSize="11" />
@@ -133,11 +141,12 @@
                             <TextBlock Text="&#xE710;" Style="{StaticResource Glyph}" FontSize="11" />
                         </Button>
                     </StackPanel>
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <DockPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="16,0,0,0">
+                        <CheckBox DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding WrapAround}" />
                         <TextBlock Text="Wrap around at the outer edges" VerticalAlignment="Center" Margin="0,0,14,0"
+                                   TextWrapping="Wrap" TextAlignment="Right"
                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                        <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding WrapAround}" />
-                    </StackPanel>
+                    </DockPanel>
                 </Grid>
             </StackPanel>
         </Border>

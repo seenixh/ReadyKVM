@@ -4,6 +4,7 @@ using Avalonia.Controls.Presenters;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.VisualTree;
+using ReadyKvm.Core.Layout;
 using ReadyKvm.Linux.Gui.ViewModels;
 
 namespace ReadyKvm.Linux.Gui.Pages;
@@ -25,8 +26,8 @@ internal partial class DevicesPage : UserControl
 
     private DevicesViewModel? Devices => DataContext as DevicesViewModel;
 
-    // Moving a PC in the layout: press on it, hold the button, drag it to its new place and let go. The tile
-    // follows the pointer, drawn above the others.
+    // Moving a PC in the layout: press on it, hold the button, drag it along its row or column to its new place and
+    // let go. The tile follows the pointer, drawn above the others.
     private void Place_PointerPressed(object? sender, PointerPressedEventArgs e)
     {
         if (sender is not Control place || place.DataContext is not LayoutCellItem { HasMachine: true } cell
@@ -48,10 +49,11 @@ internal partial class DevicesPage : UserControl
             return;
         }
 
-        var offset = e.GetPosition(LayoutItems) - drag.Start;
+        var pointer = e.GetPosition(LayoutItems);
         if (!drag.Moving)
         {
-            if (Math.Abs(offset.X) + Math.Abs(offset.Y) < DragThreshold)
+            var moved = pointer - drag.Start;
+            if (Math.Abs(moved.X) + Math.Abs(moved.Y) < DragThreshold)
             {
                 return;
             }
@@ -64,9 +66,10 @@ internal partial class DevicesPage : UserControl
 
             drag.Tile = drag.Place.GetVisualChildren().OfType<Border>().FirstOrDefault(b => b.Classes.Contains("tile"));
             drag.Tile?.Classes.Add("dragging");
-            // Draw it above everything it can pass over: the other PCs, the controls under them and the cards
-            // below (each holder in turn is lifted above its neighbours).
-            for (Visual? holder = LayoutItems.ContainerFromItem(drag.Cell); holder is not null and not ScrollContentPresenter
+            // Draw it above everything it can pass over: the other PCs, and whatever its shadow reaches (each holder
+            // in turn is lifted above its neighbours).
+            drag.Container = LayoutItems.ContainerFromItem(drag.Cell);
+            for (Visual? holder = drag.Container; holder is not null and not ScrollContentPresenter
                      && !ReferenceEquals(holder, this); holder = holder.GetVisualParent())
             {
                 drag.Lifted.Add((holder, holder.ZIndex));
@@ -74,13 +77,11 @@ internal partial class DevicesPage : UserControl
             }
         }
 
-        drag.Tile?.RenderTransform = new TranslateTransform(offset.X, offset.Y);
-
-        var target = CellAt(e);
+        var target = Follow(drag, pointer);
         if (!ReferenceEquals(target, drag.Target))
         {
             drag.Target?.IsDropTarget = false;
-            drag.Target = target is not null && !ReferenceEquals(target, drag.Cell) ? target : null;
+            drag.Target = target;
             drag.Target?.IsDropTarget = true;
         }
     }
@@ -93,12 +94,7 @@ internal partial class DevicesPage : UserControl
         }
 
         var devices = Devices;
-        var target = drag.Moving ? CellAt(e) : null; // where it's let go
-        if (ReferenceEquals(target, drag.Cell))
-        {
-            target = null;
-        }
-
+        var target = drag.Moving ? Follow(drag, e.GetPosition(LayoutItems)) : null; // where it's let go
         EndDrag();
         e.Pointer.Capture(null);
         e.Handled = true;
@@ -121,20 +117,17 @@ internal partial class DevicesPage : UserControl
         }
     }
 
-    /// <summary>The place in the layout under the pointer, if any.</summary>
-    private LayoutCellItem? CellAt(PointerEventArgs e)
+    /// <summary>Moves the tile along its row or column with the pointer; returns the place it would land on.</summary>
+    private LayoutCellItem? Follow(Drag drag, Point pointer)
     {
-        for (var i = 0; i < LayoutItems.ItemCount; i++)
-        {
-            if (LayoutItems.ContainerFromIndex(i) is { } container
-                && new Rect(container.Bounds.Size).Contains(e.GetPosition(container))
-                && container.DataContext is LayoutCellItem cell)
-            {
-                return cell;
-            }
-        }
-
-        return null;
+        var moved = pointer - drag.Start;
+        var size = drag.Container?.Bounds.Size ?? default;
+        var devices = Devices;
+        var position = LayoutDrag.Follow(moved.X, moved.Y, drag.Cell.Row, drag.Cell.Column, devices?.Rows ?? 1, devices?.Columns ?? 1, size.Width, size.Height);
+        drag.Tile?.RenderTransform = new TranslateTransform(position.OffsetX, position.OffsetY);
+        return position.Row == drag.Cell.Row && position.Column == drag.Cell.Column
+            ? null
+            : devices?.Cells.FirstOrDefault(c => c.Row == position.Row && c.Column == position.Column);
     }
 
     /// <summary>Puts the dragged tile back where it was.</summary>
@@ -175,6 +168,8 @@ internal partial class DevicesPage : UserControl
         public bool Moving { get; set; }
 
         public Border? Tile { get; set; }
+
+        public Control? Container { get; set; }
 
         /// <summary>What was lifted to draw the tile on top, and its own place in the drawing order before.</summary>
         public List<(Visual Holder, int ZIndex)> Lifted { get; } = [];
