@@ -543,6 +543,40 @@ public sealed class LinuxControlTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task On_GNOME_edges_changed_while_capturing_still_hand_the_mouse_over()
+    {
+        // GNOME only takes barriers while capturing is off (0.8.0 set them while it was on: all refused).
+        var gnome = new FakeGnomeDesktop([DeckScreen]);
+        var rig = await CreateRigAsync((core, context) => new PortalCapture(core, context, () => gnome, closeFd: _ => { }), returnInset: 0);
+        await WaitUntil(() => gnome.Enabled && gnome.Barriers.SequenceEqual([new PortalBarrier(1, 1280, 24, 1280, 775)]));
+
+        // A setting changes the edge while capturing is on.
+        rig.Settings.Update(s => s.BlockCornerSwitching = false);
+        rig.Capture.Refresh();
+        await WaitUntil(() => gnome.Enabled && gnome.Barriers.SequenceEqual([new PortalBarrier(1, 1280, 0, 1280, 799)]));
+
+        // Turned off and on.
+        rig.Settings.Update(s => s.ControlOtherPcs = false);
+        rig.Capture.Refresh();
+        await WaitUntil(() => !gnome.Enabled);
+        rig.Settings.Update(s => s.ControlOtherPcs = true);
+        rig.Capture.Refresh();
+        await WaitUntil(() => gnome.Enabled && gnome.Barriers.Count == 1);
+
+        // The screens change (GNOME turns capturing off without saying so).
+        gnome.ChangeZones([DeckScreen]);
+        await WaitUntil(() => gnome.Enabled && gnome.Barriers.Count == 1);
+
+        // Pushing against the edge still hands the mouse and keyboard over.
+        gnome.MoveMouse(800, 0);
+        await rig.Next<ActivateMessage>();
+        await WaitUntil(() => rig.Capture.Core.Mode == CaptureMode.Held);
+        Assert.True(gnome.Active);
+        Assert.Null(rig.Capture.Problem);
+        Assert.Empty(gnome.Errors);
+    }
+
+    [Fact]
     public async Task On_GNOME_a_push_the_engine_turns_down_gives_the_mouse_straight_back()
     {
         var gnome = new FakeGnomeDesktop([DeckScreen]);

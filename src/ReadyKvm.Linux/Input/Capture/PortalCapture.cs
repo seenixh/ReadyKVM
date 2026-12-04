@@ -53,7 +53,8 @@ internal sealed class PortalCapture : ICaptureBackend
     private PortalZones _zones = new([], 0);
     private List<Barrier> _barriers = [];
     private List<PortalBarrier> _applied = [];
-    private bool _portalEnabled;
+    private bool _portalEnabled; // as far as Ready KVM knows: GNOME turns it off on its own when the screens change
+    private string? _refused; // the edges GNOME refused last, to say so once
     private bool _barriersDirty;
     private DateTime _reenableAt = DateTime.MaxValue;
     private bool _captured;
@@ -318,7 +319,7 @@ internal sealed class PortalCapture : ICaptureBackend
         _zones = portal.GetZones();
         _problem = null;
         _barriersDirty = true;
-        Log.Info($"{Name}: watching the screen edges that lead to other PCs ({string.Join(", ", _zones.Zones)})");
+        Log.Info($"{Name}: input capture is ready (screens: {string.Join(", ", _zones.Zones)})");
     }
 
     private void Loop()
@@ -360,6 +361,7 @@ internal sealed class PortalCapture : ICaptureBackend
         var held = _captured || _core.Mode != CaptureMode.Free;
         _captured = false;
         _portalEnabled = false;
+        _refused = null;
         _barriers = [];
         Volatile.Write(ref _applied, []);
         _zones = new PortalZones([], 0);
@@ -397,35 +399,60 @@ internal sealed class PortalCapture : ICaptureBackend
             {
                 if (_portalEnabled)
                 {
-                    portal.Disable();
-                    _portalEnabled = false;
+                    DisableQuietly(portal);
                 }
 
                 _barriers = [];
                 Volatile.Write(ref _applied, []);
+                _refused = null;
                 return;
             }
 
             var positions = wanted.Select(b => b.Position).ToList();
             if (!positions.SequenceEqual(_applied))
             {
-                // Setting barriers suspends capturing until it's enabled again.
-                var failed = portal.SetPointerBarriers(positions, _zones.ZoneSet);
-                if (failed.Count > 0)
+                // GNOME only takes barriers while capturing is off, and doesn't turn it off for them (the portal's
+                // documentation says setting barriers does). Until they're set, nothing counts as set.
+                if (_portalEnabled)
                 {
-                    Log.Warn($"{Name} refused {failed.Count} of the screen edges that lead to other PCs");
+                    DisableQuietly(portal);
                 }
 
+                Volatile.Write(ref _applied, []);
+                var failed = portal.SetPointerBarriers(positions, _zones.ZoneSet);
                 _barriers = wanted.Where(b => !failed.Contains(b.Position.Id)).ToList();
+                if (failed.Count > 0)
+                {
+                    var refused = Describe(wanted.Where(b => failed.Contains(b.Position.Id)));
+                    if (refused != _refused)
+                    {
+                        Log.Warn($"{Name} refused {failed.Count} of the screen edges that lead to other PCs: {refused} (its own log may say why)");
+                        _refused = refused;
+                    }
+                }
+                else
+                {
+                    _refused = null;
+                    Log.Info($"{Name}: watching {Describe(_barriers)}");
+                }
+
+                if (_barriers.Count == 0)
+                {
+                    // Nothing to watch: ask again in a while (whatever stopped it may have passed).
+                    _problem = $"{Name} refused the screen edges that lead to other PCs";
+                    _reenableAt = DateTime.UtcNow + RetryDelay;
+                    return;
+                }
+
                 Volatile.Write(ref _applied, positions);
-                _portalEnabled = false;
-                _problem = _barriers.Count == 0 ? $"{Name} refused the screen edges that lead to other PCs" : null;
+                _problem = null;
             }
 
-            if (!_portalEnabled && _barriers.Count > 0)
+            if (!_portalEnabled)
             {
-                portal.Enable();
+                // Counted as on before asking: if the answer goes astray, it's turned off before trying again.
                 _portalEnabled = true;
+                portal.Enable();
             }
         }
         catch (Exception ex) when (ex is DBusExceptionBase or IOException or TimeoutException or InvalidOperationException)
@@ -435,6 +462,24 @@ internal sealed class PortalCapture : ICaptureBackend
             _reenableAt = DateTime.UtcNow + RetryDelay;
         }
     }
+
+    /// <summary>Turns capturing off, if GNOME hasn't already (it does when the screens change, without saying so).</summary>
+    private void DisableQuietly(IInputCapturePortal portal)
+    {
+        _portalEnabled = false;
+        try
+        {
+            portal.Disable();
+        }
+        catch (Exception ex) when (ex is DBusExceptionBase or IOException or TimeoutException or InvalidOperationException)
+        {
+            // Already off.
+        }
+    }
+
+    /// <summary>"the right edge (1280,0 to 1280,799)", for the log.</summary>
+    private static string Describe(IEnumerable<Barrier> barriers) => string.Join(", ", barriers.Select(b =>
+        $"the {b.Edge.ToString().ToLowerInvariant()} edge ({b.Position.X1},{b.Position.Y1} to {b.Position.X2},{b.Position.Y2})"));
 
     // ---- what the portal says -----------------------------------------------------------------------------------
 

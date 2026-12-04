@@ -91,7 +91,9 @@ depends on the desktop:
   hands the mouse and keyboard to Ready KVM until the pointer comes back. When Ready KVM starts, GNOME asks
   whether it may do this: allow it (depending on the GNOME version, it asks once or at each login). If you
   said no, turn *Control other PCs* off and on in *Settings* to be asked again. GNOME 44 and older don't
-  have input capture; choose *GNOME on Xorg* when you log in there.
+  have input capture; choose *GNOME on Xorg* when you log in there. In a virtual machine, turn off the
+  VM's mouse integration: with it on, the pointer slides out of the VM's window instead of pushing against
+  the edge, so GNOME never sees the push.
 
 *Settings → Mouse and keyboard* turns this off, and sets whether the corners switch PCs and whether the
 shortcuts work. Letters follow your keyboard layout (an AZERTY A arrives as A); other keys are sent by their
@@ -272,7 +274,7 @@ src/ReadyKvm.Linux     the readykvm command: uinput virtual devices, key mapping
                        capture portal with an EI receiver, X11 XInput 2),
                        the control socket, the updater, and the window (Avalonia, in Gui/)
 linux/                 Linux installer, systemd user service, app menu entry and package script
-tests/ReadyKvm.Core.Tests  245 unit and loopback integration tests (the Linux window's pages are drawn off-screen,
+tests/ReadyKvm.Core.Tests  246 unit and loopback integration tests (the Linux window's pages are drawn off-screen,
                        the Wayland edge capture runs against a pretend Wayland desktop, and the GNOME capture
                        against a pretend input capture portal and EI server)
 ```

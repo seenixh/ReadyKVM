@@ -45,6 +45,11 @@ internal sealed class FakeGnomeDesktop(IReadOnlyList<ScreenRect> zones) : IInput
 
     public bool Enabled { get; private set; }
 
+    /// <summary>How often barriers were set and capturing turned on.</summary>
+    public int BarrierSets { get; private set; }
+
+    public int Enables { get; private set; }
+
     public bool Active { get; private set; }
 
     public uint ActivationId { get; private set; }
@@ -114,6 +119,14 @@ internal sealed class FakeGnomeDesktop(IReadOnlyList<ScreenRect> zones) : IInput
                 Errors.Add($"barriers for zone set {zoneSet}, not {_zoneSet}");
             }
 
+            // As GNOME does: the old barriers go, then each new one is added, which only works while disabled.
+            Barriers = [];
+            if (Enabled)
+            {
+                Errors.Add("barriers set while enabled (GNOME: \"Session already enabled\")");
+                return barriers.Select(b => b.Id).ToList();
+            }
+
             var failed = barriers.Where(b => Check(b) is not null).Select(b => b.Id).ToList();
             foreach (var barrier in barriers)
             {
@@ -124,7 +137,7 @@ internal sealed class FakeGnomeDesktop(IReadOnlyList<ScreenRect> zones) : IInput
             }
 
             Barriers = barriers.Where(b => !failed.Contains(b.Id)).ToList();
-            Enabled = false; // suspended until enabled again
+            BarrierSets++;
             return failed;
         }
     }
@@ -139,7 +152,14 @@ internal sealed class FakeGnomeDesktop(IReadOnlyList<ScreenRect> zones) : IInput
                 Errors.Add("Enable before ConnectToEIS");
             }
 
+            if (Enabled)
+            {
+                Errors.Add("Enable while enabled");
+                throw new IOException("Already enabled"); // the portal answers 2
+            }
+
             Enabled = true;
+            Enables++;
         }
     }
 
@@ -148,6 +168,11 @@ internal sealed class FakeGnomeDesktop(IReadOnlyList<ScreenRect> zones) : IInput
         lock (_gate)
         {
             Need("Disable");
+            if (!Enabled)
+            {
+                throw new IOException("Session not enabled"); // the portal answers 2
+            }
+
             Enabled = false;
             EndCaptureLocked();
         }
@@ -293,8 +318,8 @@ internal sealed class FakeGnomeDesktop(IReadOnlyList<ScreenRect> zones) : IInput
             _zones.Clear();
             _zones.AddRange(zones);
             set = ++_zoneSet;
-            Barriers = [];
-            Enabled = false;
+            Barriers = []; // GNOME keeps them, but they're for screens that are gone
+            Enabled = false; // without saying so
             EndCaptureLocked();
         }
 
