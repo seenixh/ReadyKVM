@@ -1,4 +1,5 @@
-# Generates src/ReadyKvm.App/Assets/readykvm.ico (multi-size, PNG-compressed entries) and readykvm.png.
+# Generates src/ReadyKvm.App/Assets/readykvm.ico (multi-size, PNG-compressed entries) and readykvm.png, and
+# linux/icons/readykvm-<size>.png for Linux app menus.
 # The design ("gold frames") is src/ReadyKvm.App/Assets/readykvm.svg. This script draws the same shapes on its
 # 64-unit grid, at high resolution, then scales down to each icon size so every edge is smooth.
 # Run with Windows PowerShell 5.1:  powershell -ExecutionPolicy Bypass -File tools\make-icon.ps1
@@ -129,5 +130,14 @@ $w.Flush()
 $png = New-IconBitmap $master 256
 $png.Save((Join-Path (Split-Path $Output) "readykvm.png"), [System.Drawing.Imaging.ImageFormat]::Png)
 $png.Dispose()
+
+# And one PNG per size Linux app menus and panels ask for (install.sh puts them in the hicolor icon theme).
+$linuxIcons = Join-Path $PSScriptRoot "..\linux\icons"
+New-Item -ItemType Directory -Force -Path $linuxIcons | Out-Null
+foreach ($size in 16, 22, 24, 32, 48, 64, 128) {
+    $png = New-IconBitmap $master $size
+    $png.Save((Join-Path (Resolve-Path $linuxIcons).Path "readykvm-$size.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+    $png.Dispose()
+}
 $master.Dispose()
 Write-Output "Wrote $Output"

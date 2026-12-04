@@ -33,6 +33,61 @@ public class UpdateTests
         Assert.Equal(Version.Parse(expected), UpdateChecker.ParseTag(tag));
 
     [Fact]
+    public void The_Windows_installer_runs_quietly_and_starts_Ready_KVM_again()
+    {
+        Assert.Equal(
+            @"/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /relaunch=yes /LOG=""C:\Temp\ReadyKVM-Update\setup.log""",
+            QuietInstall.Arguments(@"C:\Temp\ReadyKVM-Update\setup.log"));
+
+        // The installer script starts Ready KVM again only when asked that way (and only when quiet).
+        var script = File.ReadAllText(Path.Combine(RepositoryRoot(), "installer", "ReadyKVM.iss"));
+        Assert.Contains("{param:relaunch|no}", script);
+        Assert.Contains("Check: RelaunchAfterUpdate", script);
+        Assert.Contains("postinstall skipifsilent", script); // the finish page's own "Launch" box doesn't start a second one
+    }
+
+    [Fact]
+    public void The_installer_adds_the_lock_screen_helper_without_asking_unless_it_was_turned_off()
+    {
+        var script = File.ReadAllText(Path.Combine(RepositoryRoot(), "installer", "ReadyKVM.iss"));
+        Assert.DoesNotContain("Name: \"lockscreen\"", script); // no question in the installer
+        Assert.Contains("Parameters: \"--install-service\"; Flags: runhidden waituntilterminated; StatusMsg: \"Setting up lock screen control...\"; Check: InstallLockScreenHelper", script);
+
+        // Only the uninstaller removes it: an update leaves a helper turned off in Settings off.
+        var run = script[script.IndexOf("[Run]", StringComparison.Ordinal)..script.IndexOf("[UninstallRun]", StringComparison.Ordinal)];
+        Assert.DoesNotContain("--uninstall-service", run);
+
+        // "Already installed" is read from the uninstall key named after AppId.
+        var appId = System.Text.RegularExpressions.Regex.Match(script, @"AppId=\{\{([0-9A-F-]{36})\}").Groups[1].Value;
+        Assert.NotEmpty(appId);
+        Assert.Contains($@"Uninstall\{{{appId}}}_is1", script);
+        Assert.Contains(@"SYSTEM\CurrentControlSet\Services\ReadyKVM", script);
+    }
+
+    [Fact]
+    public void What_the_installer_answered_is_explained()
+    {
+        Assert.Null(QuietInstall.Problem(0));
+        Assert.Equal("The update was cancelled.", QuietInstall.Problem(2));
+        Assert.Equal("The update was cancelled.", QuietInstall.Problem(5));
+        Assert.StartsWith("Windows needs to restart", QuietInstall.Problem(8));
+        Assert.StartsWith("The update wasn't installed (the installer stopped with code 1). Try again", QuietInstall.Problem(1));
+    }
+
+    private static string RepositoryRoot()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "ReadyKvm.slnx")))
+            {
+                return dir.FullName;
+            }
+        }
+
+        throw new DirectoryNotFoundException("The repository wasn't found above the tests' folder.");
+    }
+
+    [Fact]
     public void Garbage_tags_are_ignored() => Assert.Null(UpdateChecker.ParseTag("latest"));
 
     [Fact]

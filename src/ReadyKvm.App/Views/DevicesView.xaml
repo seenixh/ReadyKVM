@@ -17,7 +17,7 @@
         <TextBlock Text="Layout" Style="{StaticResource SectionHeader}" />
         <Border Style="{StaticResource Card}" Padding="20,18">
             <StackPanel>
-                <ItemsControl ItemsSource="{Binding Cells}" HorizontalAlignment="Center">
+                <ItemsControl x:Name="LayoutItems" ItemsSource="{Binding Cells}" HorizontalAlignment="Center">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
                             <UniformGrid Rows="{Binding Rows}" Columns="{Binding Columns}" />
@@ -25,8 +25,7 @@
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <Grid Width="172" Height="130" Margin="6" AllowDrop="True" Background="Transparent"
-                                  DragOver="Cell_DragOver" DragLeave="Cell_DragLeave" Drop="Cell_Drop">
+                            <Grid Width="172" Height="130" Margin="6" Background="Transparent">
                                 <Rectangle RadiusX="10" RadiusY="10" StrokeThickness="1.5" StrokeDashArray="4 3" Opacity="0.5"
                                            Stroke="{DynamicResource ControlStrongStrokeColorDefaultBrush}"
                                            Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVisibility}}" />
@@ -39,7 +38,8 @@
                                         BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
                                         Visibility="{Binding HasMachine, Converter={StaticResource BoolToVisibility}}"
                                         ToolTip="Drag to rearrange. Right-click for options."
-                                        PreviewMouseLeftButtonDown="Tile_MouseDown" MouseMove="Tile_MouseMove">
+                                        PreviewMouseLeftButtonDown="Tile_MouseDown" MouseMove="Tile_MouseMove"
+                                        MouseLeftButtonUp="Tile_MouseUp" LostMouseCapture="Tile_LostMouseCapture">
                                     <Border.ContextMenu>
                                         <ContextMenu>
                                             <MenuItem Header="Move pointer here" Command="{Binding JumpCommand}" />
@@ -79,6 +79,12 @@
                                         </StackPanel>
                                     </Grid>
                                 </Border>
+
+                                <!-- Where the dragged PC lands (over a PC already there: they swap). -->
+                                <Grid x:Name="DropSpot" Visibility="Collapsed" IsHitTestVisible="False">
+                                    <Border CornerRadius="10" Opacity="0.15" Background="{DynamicResource AccentFillColorDefaultBrush}" />
+                                    <Border CornerRadius="10" BorderThickness="2" BorderBrush="{DynamicResource AccentFillColorDefaultBrush}" />
+                                </Grid>
                             </Grid>
                             <DataTemplate.Triggers>
                                 <DataTrigger Binding="{Binding Kind}" Value="self">

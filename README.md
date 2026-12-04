@@ -1,5 +1,8 @@
 # Ready KVM
 
+> **Ideal for Windows and Steam Deck users:** share one keyboard and mouse between your Windows PCs and
+> your Steam Deck (in desktop mode).
+
 **[Download the latest installer](https://github.com/seenixh/ReadyKVM/releases/latest)**
 
 Share one keyboard and mouse across your Windows PCs. Push the pointer past the edge of one screen
@@ -31,8 +34,8 @@ works too. See [Linux](#linux).
 | Identity keys | Each PC has its own identity key and proves it on every connection. An approved PC can't be impersonated by a device that copies its name or ID. |
 | Security key | The default pairing method. Each PC has a key, and *Pair* on *Devices* takes the other PC's key. This PC remembers that key for that PC only, so PCs with different keys can all be paired, and its own key doesn't change. Keys are stored encrypted with Windows DPAPI. |
 | Auto-disable | Each rule triggers *while running* or *while focused*. While paused, Ready KVM removes its input hooks on that PC, which helps with anti-cheat, and the other PCs skip it. |
-| Updates | Twice a day, and from *Settings → Check for updates*, Ready KVM asks GitHub for the latest release. Nothing about you or your PCs is sent. When a newer version exists, *Download and install* fetches the installer from this repository's releases, checks its SHA-256 against the one GitHub publishes, and runs it. |
-| Lock screen | When a PC is locked, your other PCs can still move to it and type on its lock screen, for example to enter your PIN. This needs the small *Ready KVM lock screen helper* service, which the installer adds. |
+| Updates | Twice a day, and from *Settings → Check for updates*, Ready KVM asks GitHub for the latest release. Nothing about you or your PCs is sent. When a newer version exists, *Download and install* fetches the installer from this repository's releases, checks its SHA-256 against the one GitHub publishes, and runs it quietly: Windows asks for permission, the installer shows only its progress and keeps the choices made at the last install, and Ready KVM closes and starts again. |
+| Lock screen | When a PC is locked, your other PCs can still move to it and type on its lock screen, for example to enter your PIN. This needs the small *Ready KVM lock screen helper* service, which the installer adds. *Settings* turns it off and on. |
 | Other | Notification-area icon, start with Windows, notifications, light/dark theme, and blocking specific PCs. |
 
 ## Linux
@@ -68,8 +71,8 @@ only, so you can pair several PCs, each with its own key, and nobody's key chang
 (another network, or one that hides from broadcasts) can be added with *Connect by address*. If you turned
 on Ubuntu's firewall, allow Ready KVM with `sudo ufw allow 51900/tcp && sudo ufw allow 51901/udp`.
 
-**Arrange.** *Devices* shows the layout every PC shares: drag each PC's tile to where it sits on your desk
-(or click a tile, then its new place), add or remove rows and columns, and turn on wrap-around. Changes reach
+**Arrange.** *Devices* shows the layout every PC shares: press on a PC's tile, hold the button and drag it to
+where that PC sits on your desk, add or remove rows and columns, and turn on wrap-around. Changes reach
 the other PCs straight away, Windows ones included.
 
 **Use this PC's mouse and keyboard.** Push the pointer past the screen edge that has another PC beside it in
@@ -91,9 +94,15 @@ depends on the desktop:
   hands the mouse and keyboard to Ready KVM until the pointer comes back. When Ready KVM starts, GNOME asks
   whether it may do this: allow it (depending on the GNOME version, it asks once or at each login). If you
   said no, turn *Control other PCs* off and on in *Settings* to be asked again. GNOME 44 and older don't
-  have input capture; choose *GNOME on Xorg* when you log in there. In a virtual machine, turn off the
-  VM's mouse integration: with it on, the pointer slides out of the VM's window instead of pushing against
-  the edge, so GNOME never sees the push.
+  have input capture; choose *GNOME on Xorg* when you log in there.
+
+  **In a virtual machine**, GNOME only notices the pointer pushed past an edge when the VM sends the mouse's
+  movement rather than where the pointer is. Otherwise the pointer stops at the edge and slides out of the
+  VM's window. Ready KVM recognizes the common VMs and says what to change under *Devices*:
+  - **VMware Workstation**: *Edit → Preferences → Input → Optimize mouse for games*: **Always**. Click in the
+    VM to use it there; `Ctrl+Alt` gives the mouse back to your PC.
+  - **VirtualBox**: turn off *Input → Mouse Integration* in the VM's window (Host key+I).
+  - **QEMU/KVM** (virt-manager): remove the VM's *Tablet* input device, so it uses a plain mouse.
 
 *Settings → Mouse and keyboard* turns this off, and sets whether the corners switch PCs and whether the
 shortcuts work. Letters follow your keyboard layout (an AZERTY A arrives as A); other keys are sent by their
@@ -182,8 +191,8 @@ The installer:
   you don't get firewall prompts;
 - can make Ready KVM **start when you sign in**. This is the same setting as *Start with Windows* inside
   the app;
-- installs the **lock screen helper** service, so your other PCs can use this PC's lock screen. This option
-  is on by default; untick it to leave it out;
+- installs the **lock screen helper** service, so your other PCs can use this PC's lock screen. Turn it off
+  (or on again) under *Settings* in Ready KVM; Windows asks for permission, and updates keep your choice;
 - closes a running copy during upgrades, and keeps your settings, pairings and approvals;
 - removes the firewall rule and the startup entry when you uninstall. Your settings in
   `%LOCALAPPDATA%\Ready KVM` are kept.
@@ -274,7 +283,7 @@ src/ReadyKvm.Linux     the readykvm command: uinput virtual devices, key mapping
                        capture portal with an EI receiver, X11 XInput 2),
                        the control socket, the updater, and the window (Avalonia, in Gui/)
 linux/                 Linux installer, systemd user service, app menu entry and package script
-tests/ReadyKvm.Core.Tests  246 unit and loopback integration tests (the Linux window's pages are drawn off-screen,
+tests/ReadyKvm.Core.Tests  250 unit and loopback integration tests (the Linux window's pages are drawn off-screen,
                        the Wayland edge capture runs against a pretend Wayland desktop, and the GNOME capture
                        against a pretend input capture portal and EI server)
 ```
@@ -314,7 +323,8 @@ Discovery broadcasts carry no secrets.
 
 **Lock screen.** Windows shows the lock screen on a separate *secure desktop*, and ordinary programs can't
 send input there. The installer therefore adds a Windows service, *Ready KVM lock screen helper*, which runs
-as SYSTEM.
+as SYSTEM. *Settings* removes it again (and adds it back), but only from a copy of Ready KVM in a folder that
+needs administrator rights to change, such as Program Files, since the service runs that program file.
 
 - **Only while locked.** When your session locks, the service starts `ReadyKVM.exe --secure-agent` on the lock
   screen, and stops it when you unlock. While the PC is unlocked, the service does nothing.
@@ -337,7 +347,8 @@ as SYSTEM.
 - **The Linux version is new.** It has connected, paired and shared text, pictures and files both ways on
   SteamOS and an Ubuntu virtual machine, but is otherwise lightly tested. Controlling other PCs from Linux
   (0.7.0) has been tested against a pretend Wayland desktop and with simulated X11 input only so far, and
-  GNOME's input capture (0.8.0) against a pretend portal and EI server. See
+  GNOME's input capture (0.8.0) against a pretend portal and EI server, and from an Ubuntu 26.04 virtual
+  machine to a Steam Deck. See
   [Linux](#linux) for what it can't do yet.
 - With the installer's lock screen helper, a locked PC's lock screen can be used from your other PCs. These
   still can't be operated remotely:

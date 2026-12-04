@@ -20,12 +20,13 @@ internal sealed class LinuxInputCapture : IInputCapture, IDisposable
     private volatile bool _running;
     private bool _active;
 
-    public LinuxInputCapture(CaptureCore core, CaptureContext context, ICaptureBackend? backend, string? unavailable = null)
+    public LinuxInputCapture(CaptureCore core, CaptureContext context, ICaptureBackend? backend, string? unavailable = null, string? hint = null)
     {
         Core = core;
         Context = context;
         _backend = backend;
         _unavailable = backend is null ? unavailable ?? "this desktop isn't supported" : null;
+        Hint = backend is null ? null : hint;
 
         // Which edges lead to other PCs changes as PCs connect and leave: look again now and then (cheap).
         _refresh = new Timer(_ => Refresh(), null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
@@ -55,6 +56,9 @@ internal sealed class LinuxInputCapture : IInputCapture, IDisposable
     /// <summary>Why this PC's mouse and keyboard can't control other PCs, or null when they can.</summary>
     public string? Problem => _unavailable ?? _backend?.Problem;
 
+    /// <summary>Something to change outside Ready KVM for it to work, such as a virtual machine's mouse, or null.</summary>
+    public string? Hint { get; }
+
     /// <summary>Chooses how to read the mouse and keyboard on this desktop.</summary>
     public static LinuxInputCapture Create(Func<MouseHookEvent, bool> onMouse, Func<KeyHookEvent, bool> onKey, CaptureContext context)
     {
@@ -68,13 +72,23 @@ internal sealed class LinuxInputCapture : IInputCapture, IDisposable
             {
                 // No edge strips here (GNOME): the desktop's input capture portal hands the mouse over instead.
                 var gnome = PortalCapture.IsGnome();
-                return new LinuxInputCapture(core, context, new PortalCapture(
+                var hint = gnome ? VirtualMachine.MouseHint(VirtualMachine.Detect()) : null;
+                if (hint is not null)
+                {
+                    Log.Info(hint);
+                }
+
+                return new LinuxInputCapture(
                     core,
                     context,
-                    () => new DBusInputCapturePortal(),
-                    PortalCapture.LoadToken,
-                    PortalCapture.SaveToken,
-                    name: gnome ? "GNOME" : "the desktop's input capture"));
+                    new PortalCapture(
+                        core,
+                        context,
+                        () => new DBusInputCapturePortal(),
+                        PortalCapture.LoadToken,
+                        PortalCapture.SaveToken,
+                        name: gnome ? "GNOME" : "the desktop's input capture"),
+                    hint: hint);
             }
 
             core.ReturnInset = EdgeStrips.CornerMargin;

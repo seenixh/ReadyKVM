@@ -6,8 +6,14 @@ the edge of this PC's screen and it moves to the PC beside it; other PCs can mov
 Works on Ubuntu, Debian, Arch, SteamOS (desktop mode) and similar 64-bit systems, with X11 or Wayland
 (KDE Plasma, GNOME 45 or later, Sway, Hyprland). On GNOME, when Ready KVM starts, GNOME asks whether it may
 use the mouse and keyboard at the screen's edges: allow it. Depending on the GNOME version, it asks once or
-at each login. In a virtual machine with GNOME, turn off the VM's mouse integration, or the pointer slides
-out of the VM's window instead of pushing against the edge.
+at each login.
+
+In a virtual machine with GNOME, the VM must send the mouse's movement rather than where the pointer is, or
+the pointer slides out of the VM's window instead of pushing past the edge:
+  VMware Workstation: Edit > Preferences > Input > Optimize mouse for games: Always (Ctrl+Alt gives the
+                      mouse back to your PC)
+  VirtualBox:         turn off Input > Mouse Integration in the VM's window (Host key+I)
+  QEMU/KVM:           remove the VM's Tablet input device (in virt-manager)
 
 Install
   sh install.sh

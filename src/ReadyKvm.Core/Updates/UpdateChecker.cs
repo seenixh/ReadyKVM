@@ -43,6 +43,27 @@ public static class UpdatePackages
         name.StartsWith("ReadyKVM-", StringComparison.OrdinalIgnoreCase) && name.EndsWith("-linux-x64.tar.gz", StringComparison.OrdinalIgnoreCase);
 }
 
+/// <summary>How the Windows installer (Inno Setup) is run for an update from inside Ready KVM, and what it answered.</summary>
+public static class QuietInstall
+{
+    /// <summary>
+    /// No questions, only the installer's progress; the choices made at the last install are kept; Ready KVM is closed
+    /// and started again afterwards ("relaunch", which installer\ReadyKVM.iss reads); and what it did goes to a log.
+    /// Windows still asks for permission, since the installer writes to Program Files.
+    /// </summary>
+    public static string Arguments(string logFile) =>
+        $"/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /relaunch=yes /LOG=\"{logFile}\"";
+
+    /// <summary>Why the update wasn't installed, from the installer's exit code, or null if it was.</summary>
+    public static string? Problem(int exitCode) => exitCode switch
+    {
+        0 => null,
+        2 or 5 => "The update was cancelled.",
+        8 => "Windows needs to restart before the update can be installed. Restart this PC, then try again.",
+        _ => $"The update wasn't installed (the installer stopped with code {exitCode}). Try again, and allow it when Windows asks for permission.",
+    };
+}
+
 /// <summary>
 /// Asks GitHub for the latest Ready KVM release and downloads its installer. The request carries no
 /// information about the user or their PCs: just the app name and version in the User-Agent, which GitHub requires.

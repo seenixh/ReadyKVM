@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows.Input;
@@ -14,6 +15,8 @@ public sealed class SettingsViewModel : ObservableObject
     private readonly ReadyKvmHost _host;
     private readonly string? _profile;
     private readonly UpdateService _updates;
+    private bool? _lockScreenChanging; // what the switch was turned to, while Windows sets it up
+    private string? _lockScreenProblem;
 
     public SettingsViewModel(ReadyKvmHost host, string? profile, UpdateService updates, Dispatcher dispatcher)
     {
@@ -77,14 +80,83 @@ public sealed class SettingsViewModel : ObservableObject
         set => _host.Settings.Update(s => s.CheckForUpdates = value);
     }
 
-    /// <summary>The lock-screen service is installed and running.</summary>
-    public bool LockScreenOn => ServiceSetup.IsRunning();
+    /// <summary>
+    /// The lock screen helper (a Windows service) is installed and running. Turning it on or off asks Windows for
+    /// permission; meanwhile the switch shows what was asked for.
+    /// </summary>
+    public bool LockScreenOn
+    {
+        get => _lockScreenChanging ?? ServiceSetup.IsRunning();
+        set
+        {
+            if (_lockScreenChanging is null && value != ServiceSetup.IsRunning())
+            {
+                _ = ChangeLockScreenAsync(value);
+            }
+        }
+    }
 
-    public string LockScreenState => LockScreenOn ? "On" : "Off";
+    /// <summary>Off can always be chosen; on only from an installed copy (see <see cref="ServiceSetup.CanInstallFromHere"/>).</summary>
+    public bool CanChangeLockScreen => _lockScreenChanging is null && (ServiceSetup.IsRunning() || ServiceSetup.CanInstallFromHere());
 
-    public string LockScreenStatus => LockScreenOn
-        ? "While this PC is locked, your other PCs can still move the pointer and type on its lock screen, for example to enter your PIN."
-        : "To turn this on, run the Ready KVM installer on this PC and keep “Let my other PCs use this PC's lock screen” selected.";
+    public string LockScreenStatus
+    {
+        get
+        {
+            if (_lockScreenChanging is { } on)
+            {
+                return on ? "Turning it on…" : "Turning it off…";
+            }
+
+            if (_lockScreenProblem is { } problem)
+            {
+                return problem;
+            }
+
+            if (ServiceSetup.IsRunning())
+            {
+                return "While this PC is locked, your other PCs can still move the pointer and type on its lock screen, for example to enter your PIN.";
+            }
+
+            return ServiceSetup.CanInstallFromHere()
+                ? "Off. Turn it on so your other PCs can move the pointer and type on this PC's lock screen while it's locked. Windows asks for permission, since it adds a small Windows service."
+                : "This copy of Ready KVM isn't in a protected folder such as Program Files, so it can't add the lock screen helper. Install Ready KVM with its installer to use this.";
+        }
+    }
+
+    private async Task ChangeLockScreenAsync(bool on)
+    {
+        _lockScreenChanging = on;
+        _lockScreenProblem = null;
+        RaiseAll();
+        try
+        {
+            var code = await ServiceSetup.ChangeAsync(on);
+            if (code == 0)
+            {
+                Log.Info(on ? "Lock screen helper turned on" : "Lock screen helper turned off");
+            }
+            else
+            {
+                Log.Warn($"Turning the lock screen helper {(on ? "on" : "off")} failed with code {code}");
+                _lockScreenProblem = $"Windows couldn't {(on ? "add" : "remove")} the lock screen helper (error {code}).";
+            }
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            // "No" to Windows' question: nothing changes.
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
+        {
+            Log.Warn($"Turning the lock screen helper {(on ? "on" : "off")} failed: {ex.Message}");
+            _lockScreenProblem = $"Windows couldn't {(on ? "add" : "remove")} the lock screen helper ({ex.Message}).";
+        }
+        finally
+        {
+            _lockScreenChanging = null;
+            RaiseAll();
+        }
+    }
 
     public string MachineName => _host.Settings.Current.MachineName;
 

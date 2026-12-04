@@ -102,6 +102,8 @@ internal sealed class SettingsViewModel : ViewModel
     public string ControlDetail => _status switch
     {
         { ControlProblem: { } problem } => $"They can't now: {problem}",
+        { ControlMethod: { } method, ControlHint: not null } =>
+            $"Push the pointer past the edge of the screen that has another PC beside it in the layout (under Devices). Works through {method}. This PC is a virtual machine: Devices says which of its mouse settings this needs.",
         { ControlMethod: { } method } => $"Push the pointer past the edge of the screen that has another PC beside it in the layout (under Devices). Works through {method}.",
         _ => "Push the pointer past the edge of the screen that has another PC beside it in the layout (under Devices).",
     };

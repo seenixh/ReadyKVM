@@ -142,9 +142,8 @@
                     <TextBlock Text="Use this PC's lock screen from other PCs" Style="{StaticResource CardTitle}" />
                     <TextBlock Text="{Binding LockScreenStatus}" Style="{StaticResource CardDescription}" />
                 </StackPanel>
-                <Border x:Name="LockPill" Grid.Column="2" Style="{StaticResource Pill}" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding LockScreenState}" FontSize="12" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-                </Border>
+                <CheckBox Grid.Column="2" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding LockScreenOn}"
+                          IsEnabled="{Binding CanChangeLockScreen}" />
             </Grid>
         </Border>
 
@@ -175,7 +174,7 @@
                         <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                             <TextBlock Text="{Binding UpdateTitle}" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
                             <TextBlock FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                       Text="Downloads the installer from GitHub and updates in place. Your settings, pairings and approvals are kept." />
+                                       Text="Downloads the installer from GitHub and installs it without questions: Windows asks for permission, then Ready KVM closes and starts again. Your settings, pairings and approvals are kept." />
                         </StackPanel>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                             <Button Content="What's new" Command="{Binding OpenReleaseCommand}" />

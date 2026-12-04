@@ -39,7 +39,7 @@
           <SolidColorBrush x:Key="TileIdleScreen" Color="#DAD6CD" />
           <SolidColorBrush x:Key="TileBackground" Color="#FBFAF7" />
           <SolidColorBrush x:Key="TileEmptyStroke" Color="#C9C4B8" />
-          <SolidColorBrush x:Key="DropTarget" Color="#F3E9CB" />
+          <SolidColorBrush x:Key="DropTarget" Color="#33C9A227" /> <!-- see-through: drawn over a PC too -->
         </ResourceDictionary>
         <ResourceDictionary x:Key="Dark">
           <SolidColorBrush x:Key="PageBackground" Color="#1C1B19" />
@@ -71,7 +71,7 @@
           <SolidColorBrush x:Key="TileIdleScreen" Color="#3B3934" />
           <SolidColorBrush x:Key="TileBackground" Color="#2C2B27" />
           <SolidColorBrush x:Key="TileEmptyStroke" Color="#4D4A43" />
-          <SolidColorBrush x:Key="DropTarget" Color="#3A3220" />
+          <SolidColorBrush x:Key="DropTarget" Color="#40D4AF37" />
         </ResourceDictionary>
       </ResourceDictionary.ThemeDictionaries>
 

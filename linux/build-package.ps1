@@ -33,6 +33,9 @@ foreach ($file in "install.sh", "readykvm.service", "readykvm.desktop", "README.
 foreach ($icon in "readykvm.png", "readykvm.svg") {
     Copy-Item (Join-Path $root "src\ReadyKvm.App\Assets\$icon") $stage
 }
+# The app menu icon at each size menus and panels ask for (made by tools\make-icon.ps1).
+# (Beside the rest: the package has no folders.)
+Copy-Item (Join-Path $PSScriptRoot "icons/readykvm-*.png") $stage
 
 $tarball = Join-Path $output "$name.tar.gz"
 dotnet run (Join-Path $PSScriptRoot "make-tarball.cs") -- $stage $tarball

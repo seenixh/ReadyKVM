@@ -316,24 +316,26 @@ public sealed class LinuxGuiTests
         Assert.False(devices.Cells[0].RemoveCommand.CanExecute(null)); // this PC stays in the layout
         Assert.Equal("Controls other PCs past the right edge (Wayland)", devices.MouseAndKeyboard);
 
-        // Click a PC, then where it goes: they swap.
-        await devices.ClickAsync(devices.Cells[1]);
-        Assert.True(devices.Moving);
-        Assert.True(devices.Cells[1].IsSelected);
-        Assert.Equal("Now click where GAMING-PC goes.", devices.LayoutHint);
-        await devices.ClickAsync(devices.Cells[2]);
+        // A PC dropped on another place: they swap.
+        await devices.MoveAsync(DeskId, 0, 2);
         var place = service.Requests.Last();
         Assert.Equal((ControlCommand.Place, DeskId, 0, 2), (place.Command, place.Peer, place.Row, place.Column));
-        Assert.False(devices.Moving);
         Assert.Equal(["steamdeck", "Work laptop", "GAMING-PC"], devices.Cells.Select(c => c.Name));
 
-        // Clicking the picked PC again puts it down; Cancel does too.
-        await devices.ClickAsync(devices.Cells[2]);
-        await devices.ClickAsync(devices.Cells[2]);
-        Assert.False(devices.Moving);
-        await devices.ClickAsync(devices.Cells[0]);
-        devices.CancelMoveCommand.Execute(null);
-        Assert.False(devices.Moving);
+        // Dropped where it already is: nothing to send.
+        var sent = service.Requests.Count;
+        await devices.MoveAsync(DeskId, 0, 2);
+        Assert.Equal(sent, service.Requests.Count);
+
+        // While a PC is being dragged the places hold still (the tile stays under the pointer); letting go shows
+        // what changed meanwhile.
+        var shown = devices.Cells.ToList();
+        devices.Dragging = true;
+        await service.SendAsync(new ControlRequest(ControlCommand.Place) { Peer = LaptopId, Row = 0, Column = 0 });
+        await model.RefreshAsync();
+        Assert.Equal(shown, devices.Cells);
+        devices.Dragging = false;
+        Assert.Equal(["Work laptop", "steamdeck", "GAMING-PC"], devices.Cells.Select(c => c.Name));
 
         // Rows, columns and wrapping around.
         devices.AddRowCommand.Execute(null);
@@ -454,6 +456,19 @@ public sealed class LinuxGuiTests
         Assert.True(model.Devices.HasControlProblem);
         Assert.StartsWith("They can't now: GNOME", model.Settings.ControlDetail);
         Assert.Equal("Used on this PC only (see above)", model.Devices.MouseAndKeyboard);
+        Assert.False(model.Devices.HasControlHint);
+
+        // In a virtual machine: what to change in it.
+        var hint = VirtualMachine.MouseHint("VMware");
+        service.Status = SampleStatus() with { ControlMethod = "GNOME", ControlHint = hint };
+        await model.RefreshAsync();
+        Assert.True(model.Devices.HasControlHint);
+        Assert.Equal(hint, model.Devices.ControlHint);
+        Assert.Contains("This PC is a virtual machine: Devices says", model.Settings.ControlDetail);
+
+        service.Status = SampleStatus() with { ControlProblem = PortalCapture.DeniedMessage, ControlHint = hint };
+        await model.RefreshAsync();
+        Assert.False(model.Devices.HasControlHint); // what's wrong comes first
     }
 
     [Fact]
@@ -497,6 +512,11 @@ public sealed class LinuxGuiTests
                 ControlMethod = null,
                 ControlProblem = PortalCapture.AskingMessage,
             }, folder);
+            Draw(GuiPage.Devices, "vm", SampleStatus() with
+            {
+                ControlMethod = "GNOME",
+                ControlHint = VirtualMachine.MouseHint("VMware"),
+            }, folder);
             Draw(GuiPage.Settings, "whole", SampleStatus(), folder, height: 2000);
             Draw(GuiPage.Sharing, "whole", SampleStatus(), folder, height: 1000);
             Draw(GuiPage.Devices, "stopped", null, folder);
@@ -531,8 +551,10 @@ public sealed class LinuxGuiTests
             var from = Center(1);
             var to = Center(2);
             window.MouseDown(from, MouseButton.Left);
+            window.MouseMove(from + new Vector(2, 0));
+            Assert.False(model.Devices.Dragging); // not yet: a press that barely moves isn't a drag
             window.MouseMove(from + new Vector(20, 0));
-            Assert.False(model.Devices.Moving); // a drag, not a pick
+            Assert.True(model.Devices.Dragging);
             window.MouseMove(to);
             Assert.True(model.Devices.Cells[2].IsDropTarget);
             window.MouseUp(to, MouseButton.Left);
@@ -540,23 +562,73 @@ public sealed class LinuxGuiTests
             var place = service.Requests.Last();
             Assert.Equal((ControlCommand.Place, DeskId, 0, 2), (place.Command, place.Peer, place.Row, place.Column));
             Assert.DoesNotContain(model.Devices.Cells, c => c.IsDropTarget);
+            Assert.False(model.Devices.Dragging);
 
-            // A click without moving picks it, and a click on another place puts it there.
+            // A click without dragging moves nothing.
             window.UpdateLayout();
+            var sent = service.Requests.Count;
             var self = Center(0);
             window.MouseDown(self, MouseButton.Left);
             window.MouseUp(self, MouseButton.Left);
+            window.MouseDown(Center(1), MouseButton.Left);
+            window.MouseUp(Center(1), MouseButton.Left);
             Dispatcher.UIThread.RunJobs();
-            Assert.True(model.Devices.Moving);
-            Assert.True(model.Devices.Cells[0].IsSelected);
-            var last = Center(1);
-            window.MouseDown(last, MouseButton.Left);
-            window.MouseUp(last, MouseButton.Left);
+            Assert.Equal(sent, service.Requests.Count);
+
+            // The dragged PC is drawn above the others: held exactly over its neighbour (a later one, which is
+            // otherwise drawn last), the neighbour's place shows the dragged PC.
+            window.UpdateLayout();
+            var spot = new Vector(items.ContainerFromIndex(0)!.Bounds.Width * 0.25, items.ContainerFromIndex(0)!.Bounds.Height * 0.5);
+            Point At(int index) => Center(index) - new Vector(items.ContainerFromIndex(index)!.Bounds.Width / 2, items.ContainerFromIndex(index)!.Bounds.Height / 2) + spot;
+            var still = window.CaptureRenderedFrame()!;
+            var dragged = Pixel(still, At(0));
+            var neighbour = Pixel(still, At(1));
+            Assert.NotEqual(dragged, neighbour); // or this proves nothing
+            window.MouseDown(Center(0), MouseButton.Left);
+            window.MouseMove(Center(1));
+            var lifted = window.CaptureRenderedFrame()!;
+            SaveFrame(lifted, "devices-dragging");
+            Assert.Equal(dragged, Pixel(lifted, At(1)));
+            window.MouseMove(Center(1) + new Vector(-50, 70)); // half over a gap and below the grid: still whole
+            SaveFrame(window.CaptureRenderedFrame()!, "devices-dragging-off");
+
+            // ... and above what's under the grid (the Rows buttons) and the next card (Rename).
+            foreach (var command in new[] { model.Devices.AddRowCommand, model.Devices.RenameCommand })
+            {
+                var button = page.GetVisualDescendants().OfType<Button>().First(b => ReferenceEquals(b.Command, command));
+                var over = button.TranslatePoint(new Point(button.Bounds.Width / 2, button.Bounds.Height / 2), window)!.Value;
+                Assert.False(Alike(dragged, Pixel(lifted, over)));
+                window.MouseMove(Center(0) + (over - At(0)));
+                Assert.True(Alike(dragged, Pixel(window.CaptureRenderedFrame()!, over)));
+            }
+
+            window.MouseUp(Center(0), MouseButton.Left); // let go where it started: nothing moves
             Dispatcher.UIThread.RunJobs();
-            place = service.Requests.Last();
-            Assert.Equal((SelfId, 0, 1), (place.Peer, place.Row, place.Column));
+            Assert.Equal(sent, service.Requests.Count);
             window.Close();
         }, CancellationToken.None);
+    }
+
+    /// <summary>The colour of one pixel of a drawn frame (the headless window draws at scale 1).</summary>
+    private static uint Pixel(Avalonia.Media.Imaging.WriteableBitmap frame, Point point)
+    {
+        using var buffer = frame.Lock();
+        var offset = ((int)point.Y * buffer.RowBytes) + ((int)point.X * 4);
+        return (uint)System.Runtime.InteropServices.Marshal.ReadInt32(buffer.Address, offset);
+    }
+
+    /// <summary>Two colours that differ only by rounding (a gradient sampled half a pixel apart).</summary>
+    private static bool Alike(uint a, uint b) =>
+        Enumerable.Range(0, 4).All(i => Math.Abs((int)((a >> (i * 8)) & 0xFF) - (int)((b >> (i * 8)) & 0xFF)) <= 3);
+
+    /// <summary>Saves a drawn frame for a look, when READYKVM_SCREENSHOTS names a folder.</summary>
+    private static void SaveFrame(Avalonia.Media.Imaging.WriteableBitmap frame, string name)
+    {
+        if (Environment.GetEnvironmentVariable("READYKVM_SCREENSHOTS") is { Length: > 0 } folder)
+        {
+            Directory.CreateDirectory(folder);
+            frame.Save(Path.Combine(folder, $"{name}.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+        }
     }
 
     private static void Draw(GuiPage page, string name, ServiceStatus? status, string? folder, int height = 720)

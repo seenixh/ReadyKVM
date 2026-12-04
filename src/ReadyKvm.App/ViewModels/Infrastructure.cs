@@ -18,8 +18,24 @@ public abstract class ObservableObject : INotifyPropertyChanged
     protected void OnPropertyChanged([CallerMemberName] string? name = null) =>
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 
-    /// <summary>Tells bindings that every property may have changed.</summary>
-    protected void RaiseAll() => OnPropertyChanged(string.Empty);
+    /// <summary>
+    /// Tells bindings that every property may have changed, and buttons to ask their commands again whether they can
+    /// run (WPF only asks after keyboard or mouse input, so a button enabled by background work, such as "Download
+    /// and install" after an update check, looked disabled until clicked).
+    /// </summary>
+    protected void RaiseAll()
+    {
+        OnPropertyChanged(string.Empty);
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
+        {
+            CommandManager.InvalidateRequerySuggested();
+        }
+        else
+        {
+            dispatcher.BeginInvoke(CommandManager.InvalidateRequerySuggested); // the buttons' own thread
+        }
+    }
 
     protected bool Set<T>(ref T field, T value, [CallerMemberName] string? name = null)
     {

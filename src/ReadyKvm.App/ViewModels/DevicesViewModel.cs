@@ -46,6 +46,7 @@ public sealed class DevicesViewModel : ObservableObject
     private int _rows;
     private int _columns;
     private bool _wrapAround;
+    private bool _dragging;
     private string _manualAddress = string.Empty;
     private string? _manualStatus;
     private bool _manualBusy;
@@ -122,6 +123,26 @@ public sealed class DevicesViewModel : ObservableObject
 
     public void MoveMachine(Guid id, int row, int column) => _host.UpdateLayout(l => l.Place(id, row, column));
 
+    /// <summary>
+    /// A PC is being dragged in the layout: the tiles stay as they are until it's dropped, so a refresh doesn't pull
+    /// the dragged tile out from under the pointer. Letting go shows the latest layout.
+    /// </summary>
+    public bool Dragging
+    {
+        get => _dragging;
+        set
+        {
+            if (_dragging != value)
+            {
+                _dragging = value;
+                if (!value)
+                {
+                    Refresh();
+                }
+            }
+        }
+    }
+
     public void Refresh()
     {
         var layout = _host.Layout;
@@ -130,35 +151,11 @@ public sealed class DevicesViewModel : ObservableObject
         var controlledBy = _host.Engine.ControlledBy;
         var settings = _host.Settings.Current;
 
-        Rows = layout.Rows;
-        Columns = layout.Columns;
         _wrapAround = layout.WrapAround;
         OnPropertyChanged(nameof(WrapAround));
-
-        // Update cells in place so tiles are not recreated (keeps drag and drop and focus stable).
-        var cells = new List<LayoutCellViewModel>();
-        for (var r = 0; r < layout.Rows; r++)
+        if (!_dragging)
         {
-            for (var c = 0; c < layout.Columns; c++)
-            {
-                cells.Add(BuildCell(layout[r, c], r, c, localId, active, controlledBy));
-            }
-        }
-
-        if (Cells.Count != cells.Count)
-        {
-            Cells.Clear();
-            cells.ForEach(Cells.Add);
-        }
-        else
-        {
-            for (var i = 0; i < cells.Count; i++)
-            {
-                if (Cells[i].Key != cells[i].Key)
-                {
-                    Cells[i] = cells[i];
-                }
-            }
+            RefreshCells(layout, localId, active, controlledBy);
         }
 
         // Other PCs: everything discovered, paired or connected.
@@ -190,6 +187,38 @@ public sealed class DevicesViewModel : ObservableObject
 
         OnPropertyChanged(nameof(HasPeers));
         OnPropertyChanged(nameof(NoPeers));
+    }
+
+    private void RefreshCells(MachineLayout layout, Guid localId, Guid active, Guid controlledBy)
+    {
+        Rows = layout.Rows;
+        Columns = layout.Columns;
+
+        // Update cells in place so tiles are not recreated (keeps a drag and focus stable).
+        var cells = new List<LayoutCellViewModel>();
+        for (var r = 0; r < layout.Rows; r++)
+        {
+            for (var c = 0; c < layout.Columns; c++)
+            {
+                cells.Add(BuildCell(layout[r, c], r, c, localId, active, controlledBy));
+            }
+        }
+
+        if (Cells.Count != cells.Count)
+        {
+            Cells.Clear();
+            cells.ForEach(Cells.Add);
+        }
+        else
+        {
+            for (var i = 0; i < cells.Count; i++)
+            {
+                if (Cells[i].Key != cells[i].Key)
+                {
+                    Cells[i] = cells[i];
+                }
+            }
+        }
     }
 
     private LayoutCellViewModel BuildCell(Guid id, int row, int column, Guid localId, Guid active, Guid controlledBy)

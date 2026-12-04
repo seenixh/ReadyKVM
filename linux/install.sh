@@ -12,7 +12,10 @@ data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
 app_dir="$data_home/readykvm"
 bin_dir="$HOME/.local/bin"
 menu_file="$data_home/applications/readykvm.desktop"
-icon_dirs="$data_home/icons/hicolor/256x256/apps $data_home/icons/hicolor/scalable/apps"
+icon_theme="$data_home/icons/hicolor"
+icon_sizes="16 22 24 32 48 64 128 256"
+icon_dirs="$icon_theme/scalable/apps"
+for size in $icon_sizes; do icon_dirs="$icon_dirs $icon_theme/${size}x${size}/apps"; done
 unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 unit=readykvm.service
 rule_file=/etc/udev/rules.d/60-readykvm-uinput.rules
@@ -24,7 +27,18 @@ has() { command -v "$1" >/dev/null 2>&1; }
 user_systemd() { has systemctl && systemctl --user show-environment >/dev/null 2>&1; }
 refresh_menu() {
     if has update-desktop-database; then update-desktop-database "$data_home/applications" >/dev/null 2>&1 || true; fi
-    if has gtk-update-icon-cache; then gtk-update-icon-cache -q -t "$data_home/icons/hicolor" >/dev/null 2>&1 || true; fi
+    if [ -d "$icon_theme" ]; then
+        touch "$icon_theme" # icon caches notice new icons by the folder's time
+        if has gtk-update-icon-cache; then gtk-update-icon-cache -q -t "$icon_theme" >/dev/null 2>&1 || true; fi
+    fi
+    # KDE Plasma (SteamOS too) keeps its own menu cache, and its panel remembers icons it didn't find: rebuild
+    # the one and tell the panel to look for icons again.
+    for tool in kbuildsycoca6 kbuildsycoca5; do
+        if has "$tool"; then "$tool" >/dev/null 2>&1 || true; break; fi
+    done
+    if has dbus-send; then
+        dbus-send --session --type=signal /KIconLoader org.kde.KIconLoader.iconChanged int32:0 >/dev/null 2>&1 || true
+    fi
 }
 
 updating=false
@@ -93,8 +107,13 @@ ln -sf "$app_dir/readykvm" "$bin_dir/readykvm"
 
 # ---- app menu ----------------------------------------------------------------------------------------------
 for dir in $icon_dirs; do mkdir -p "$dir"; done
-if [ -f "$here/readykvm.png" ]; then put "$here/readykvm.png" "$data_home/icons/hicolor/256x256/apps/readykvm.png" 644; fi
-if [ -f "$here/readykvm.svg" ]; then put "$here/readykvm.svg" "$data_home/icons/hicolor/scalable/apps/readykvm.svg" 644; fi
+if [ -f "$here/readykvm.png" ]; then put "$here/readykvm.png" "$icon_theme/256x256/apps/readykvm.png" 644; fi
+if [ -f "$here/readykvm.svg" ]; then put "$here/readykvm.svg" "$icon_theme/scalable/apps/readykvm.svg" 644; fi
+for size in $icon_sizes; do
+    if [ -f "$here/readykvm-$size.png" ]; then
+        put "$here/readykvm-$size.png" "$icon_theme/${size}x${size}/apps/readykvm.png" 644
+    fi
+done
 if [ -f "$here/readykvm.desktop" ]; then
     sed "s|@BIN@|$app_dir/readykvm|g" "$here/readykvm.desktop" >"$menu_file.new"
     chmod 644 "$menu_file.new"

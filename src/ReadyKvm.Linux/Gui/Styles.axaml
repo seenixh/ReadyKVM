@@ -232,13 +232,13 @@
     <Setter Property="Padding" Value="9" />
     <Setter Property="Cursor" Value="SizeAll" />
   </Style>
-  <Style Selector="Border.tile.selected">
-    <Setter Property="BorderBrush" Value="{DynamicResource Gold}" />
-    <Setter Property="BorderThickness" Value="2" />
-    <Setter Property="Padding" Value="8" />
-  </Style>
   <Style Selector="Border.tile.offline">
     <Setter Property="Opacity" Value="0.6" />
+  </Style>
+  <!-- a PC being dragged: lifted above the others (after .offline, so it wins) -->
+  <Style Selector="Border.tile.dragging">
+    <Setter Property="BoxShadow" Value="0 8 22 0 #59000000" />
+    <Setter Property="Opacity" Value="1" />
   </Style>
   <Style Selector="Border.screen">
     <Setter Property="CornerRadius" Value="6" />
@@ -271,8 +271,12 @@
   <Style Selector="Panel.place">
     <Setter Property="Background" Value="Transparent" />
   </Style>
-  <Style Selector="Panel.place.target">
+  <Style Selector="Border.dropSpot">
     <Setter Property="Background" Value="{DynamicResource DropTarget}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Gold}" />
+    <Setter Property="BorderThickness" Value="2" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="IsHitTestVisible" Value="False" />
   </Style>
 
   <Style Selector="ToggleSwitch">

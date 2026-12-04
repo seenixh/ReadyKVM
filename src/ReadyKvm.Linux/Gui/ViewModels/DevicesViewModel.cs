@@ -16,7 +16,8 @@ internal sealed class DevicesViewModel : ViewModel
     private ServiceStatus? _status;
     private bool _editingName;
     private string _nameText = string.Empty;
-    private Guid? _selected;
+    private LayoutStatus? _shownLayout;
+    private bool _dragging;
     private string _connectAddress = string.Empty;
     private string _connectKey = string.Empty;
     private string? _connectMessage;
@@ -43,7 +44,6 @@ internal sealed class DevicesViewModel : ViewModel
         RemoveColumnCommand = main.Act(() => ResizeAsync(0, -1), () => _status?.Layout is { Columns: > 1 });
         AddRowCommand = main.Act(() => ResizeAsync(1, 0), () => _status?.Layout is { Rows: < MachineLayout.MaxRows });
         RemoveRowCommand = main.Act(() => ResizeAsync(-1, 0), () => _status?.Layout is { Rows: > 1 });
-        CancelMoveCommand = new Command(() => Selected = null);
         ConnectCommand = main.Act(ConnectAsync, () => _status is not null && ConnectAddress.Trim().Length > 0);
     }
 
@@ -83,6 +83,11 @@ internal sealed class DevicesViewModel : ViewModel
 
     public bool HasControlProblem => ControlProblem is not null;
 
+    /// <summary>What to change in the virtual machine (shown while nothing's wrong otherwise).</summary>
+    public string? ControlHint => _status is { ControlProblem: null } s ? s.ControlHint : null;
+
+    public bool HasControlHint => ControlHint is not null;
+
     public string? NetworkProblem => _status?.NetworkProblem;
 
     public bool HasNetworkProblem => NetworkProblem is not null;
@@ -97,9 +102,9 @@ internal sealed class DevicesViewModel : ViewModel
 
     public ObservableCollection<LayoutCellItem> Cells { get; } = [];
 
-    public int Rows => _status?.Layout?.Rows ?? 1;
+    public int Rows => _shownLayout?.Rows ?? 1;
 
-    public int Columns => _status?.Layout?.Columns ?? 2;
+    public int Columns => _shownLayout?.Columns ?? 2;
 
     public bool HasLayout => _status?.Layout is not null;
 
@@ -115,30 +120,27 @@ internal sealed class DevicesViewModel : ViewModel
         }
     }
 
-    /// <summary>The PC picked to move (click it, then click its new place), if any.</summary>
-    public Guid? Selected
+    /// <summary>
+    /// A PC is being dragged in the layout: the places stay as they are until it's dropped, so a refresh doesn't pull
+    /// the dragged tile out from under the pointer. Letting go shows the latest layout.
+    /// </summary>
+    public bool Dragging
     {
-        get => _selected;
+        get => _dragging;
         set
         {
-            if (Set(ref _selected, value))
+            if (_dragging != value)
             {
-                foreach (var cell in Cells)
+                _dragging = value;
+                if (!value && !ReferenceEquals(_shownLayout, _status?.Layout))
                 {
-                    cell.IsSelected = cell.Id is { } id && id == value;
+                    ApplyLayout(_status?.Layout);
+                    Raise(nameof(Rows));
+                    Raise(nameof(Columns));
                 }
-
-                Raise(nameof(LayoutHint));
-                Raise(nameof(Moving));
             }
         }
     }
-
-    public bool Moving => _selected is not null;
-
-    public string LayoutHint => _selected is { } id && Cells.FirstOrDefault(c => c.Id == id) is { } cell
-        ? $"Now click where {cell.Name} goes."
-        : "Drag each PC to where it sits on your desk, or click one and then its new place. Push the pointer past a screen's edge and it moves to the PC on that side.";
 
     public Command AddColumnCommand { get; }
 
@@ -148,39 +150,15 @@ internal sealed class DevicesViewModel : ViewModel
 
     public Command RemoveRowCommand { get; }
 
-    public Command CancelMoveCommand { get; }
-
-    /// <summary>A PC was dropped on (or clicked onto) a place in the layout.</summary>
+    /// <summary>A PC was dragged onto a place in the layout.</summary>
     public async Task MoveAsync(Guid id, int row, int column)
     {
-        Selected = null;
         if (Cells.FirstOrDefault(c => c.Id == id) is { } from && from.Row == row && from.Column == column)
         {
             return;
         }
 
         await _main.SendAsync(new ControlRequest(ControlCommand.Place) { Peer = id, Row = row, Column = column });
-    }
-
-    /// <summary>A click on a place: picks the PC there, or puts the picked PC there.</summary>
-    public async Task ClickAsync(LayoutCellItem cell)
-    {
-        if (_selected is { } picked)
-        {
-            if (cell.Id == picked)
-            {
-                Selected = null;
-                return;
-            }
-
-            await MoveAsync(picked, cell.Row, cell.Column);
-            return;
-        }
-
-        if (cell.Id is { } id)
-        {
-            Selected = id;
-        }
     }
 
     // ---- the other PCs ------------------------------------------------------------------------------------
@@ -267,12 +245,15 @@ internal sealed class DevicesViewModel : ViewModel
     internal void Apply(ServiceStatus? status)
     {
         _status = status;
-        ApplyLayout(status?.Layout);
+        if (!_dragging)
+        {
+            ApplyLayout(status?.Layout);
+        }
+
         ApplyPeers(status);
         if (status is null)
         {
             EditingName = false;
-            Selected = null;
         }
 
         RaiseAll();
@@ -284,15 +265,16 @@ internal sealed class DevicesViewModel : ViewModel
 
     private void ApplyLayout(LayoutStatus? layout)
     {
+        _shownLayout = layout;
         var cells = layout?.Cells ?? [];
 
-        // Update in place: a tile being dragged or picked keeps its place on the screen.
+        // Update in place: unchanged places keep their tiles.
         if (Cells.Count != cells.Count)
         {
             Cells.Clear();
             foreach (var cell in cells)
             {
-                Cells.Add(new LayoutCellItem(cell, this, _main));
+                Cells.Add(new LayoutCellItem(cell, _main));
             }
         }
         else
@@ -301,19 +283,9 @@ internal sealed class DevicesViewModel : ViewModel
             {
                 if (Cells[i].Cell != cells[i])
                 {
-                    Cells[i] = new LayoutCellItem(cells[i], this, _main);
+                    Cells[i] = new LayoutCellItem(cells[i], _main);
                 }
             }
-        }
-
-        if (_selected is { } selected && !cells.Any(c => c.Id == selected))
-        {
-            Selected = null;
-        }
-
-        foreach (var cell in Cells)
-        {
-            cell.IsSelected = cell.Id is { } id && id == _selected;
         }
     }
 
@@ -407,13 +379,11 @@ internal sealed class DevicesViewModel : ViewModel
 /// <summary>One place in the layout: empty, this PC or another PC.</summary>
 internal sealed class LayoutCellItem : ViewModel
 {
-    private bool _isSelected;
     private bool _isDropTarget;
 
-    public LayoutCellItem(LayoutCell cell, DevicesViewModel devices, MainViewModel main)
+    public LayoutCellItem(LayoutCell cell, MainViewModel main)
     {
         Cell = cell;
-        ClickCommand = new Command(() => devices.ClickAsync(this));
         RemoveCommand = main.Act(
             () => main.SendAsync(new ControlRequest(ControlCommand.Unplace) { Peer = cell.Id }),
             () => cell.Id is not null && !cell.IsSelf);
@@ -450,20 +420,12 @@ internal sealed class LayoutCellItem : ViewModel
 
     public bool IsOffline => Cell.Kind == "offline";
 
-    public bool IsSelected
-    {
-        get => _isSelected;
-        set => Set(ref _isSelected, value);
-    }
-
     /// <summary>A PC is being dragged over this place.</summary>
     public bool IsDropTarget
     {
         get => _isDropTarget;
         set => Set(ref _isDropTarget, value);
     }
-
-    public Command ClickCommand { get; }
 
     public Command RemoveCommand { get; }
 }

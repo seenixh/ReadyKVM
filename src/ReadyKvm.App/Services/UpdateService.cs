@@ -84,7 +84,7 @@ public sealed class UpdateService : IDisposable
         }
     }
 
-    /// <summary>Downloads the new installer and runs it (Windows asks for permission to install).</summary>
+    /// <summary>Downloads the new installer and runs it quietly (Windows asks for permission to install).</summary>
     public async Task InstallAsync()
     {
         var update = Available;
@@ -106,10 +106,27 @@ public sealed class UpdateService : IDisposable
             var progress = new Progress<double>(p => SetStatus($"Downloading the update… {p:P0}"));
             var installer = await _checker.DownloadInstallerAsync(update, folder, progress, CancellationToken.None);
 
+            // Quietly: Windows asks for permission, then only the installer's progress shows. It closes Ready KVM,
+            // replaces it and starts it again, so normally this app doesn't see the installer finish.
             SetStatus("Starting the installer…");
-            Log.Info($"Running {installer} to update to {update.Tag}");
-            Process.Start(new ProcessStartInfo(installer) { UseShellExecute = true });
-            SetStatus("The installer is running. It closes Ready KVM and restarts it when it's done.");
+            var log = Path.Combine(folder, "setup.log");
+            Log.Info($"Running {installer} to update to {update.Tag} (log: {log})");
+            using var setup = Process.Start(new ProcessStartInfo(installer) { UseShellExecute = true, Arguments = QuietInstall.Arguments(log) })
+                ?? throw new InvalidOperationException("The installer didn't start.");
+            SetStatus("Installing the update. Ready KVM closes and starts again when it's done.");
+            await setup.WaitForExitAsync();
+
+            // Still running, so the installer stopped before replacing Ready KVM (or couldn't close it).
+            if (QuietInstall.Problem(setup.ExitCode) is { } problem)
+            {
+                Log.Warn($"Update to {update.Tag}: the installer stopped with code {setup.ExitCode} (see {log})");
+                SetStatus(problem);
+            }
+            else
+            {
+                Log.Warn($"Update to {update.Tag}: installed, but this copy of Ready KVM is still running");
+                SetStatus("The update is installed. Quit Ready KVM and start it again to use it.");
+            }
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
         {

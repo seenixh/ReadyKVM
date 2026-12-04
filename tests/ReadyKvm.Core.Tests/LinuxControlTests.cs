@@ -654,6 +654,40 @@ public sealed class LinuxControlTests : IAsyncDisposable
     }
 
     [Fact]
+    public void A_virtual_machine_is_recognized_and_told_which_mouse_setting_GNOME_needs()
+    {
+        // What the firmware says (sys_vendor, product_name).
+        Assert.Equal("VMware", VirtualMachine.Identify("VMware, Inc.", "VMware20,1"));
+        Assert.Equal("VMware", VirtualMachine.Identify("VMware, Inc.", "VMware Virtual Platform"));
+        Assert.Equal("VirtualBox", VirtualMachine.Identify("innotek GmbH", "VirtualBox"));
+        Assert.Equal("QEMU", VirtualMachine.Identify("QEMU", "Standard PC (Q35 + ICH9, 2009)"));
+        Assert.Equal("Hyper-V", VirtualMachine.Identify("Microsoft Corporation", "Virtual Machine"));
+        Assert.Equal("Parallels", VirtualMachine.Identify("Parallels International GmbH.", "Parallels ARM Virtual Machine"));
+        Assert.Equal("Xen", VirtualMachine.Identify("Xen", "HVM domU"));
+
+        // Real PCs, a Microsoft one too.
+        Assert.Null(VirtualMachine.Identify("Valve", "Jupiter"));
+        Assert.Null(VirtualMachine.Identify("Microsoft Corporation", "Surface Laptop 5"));
+        Assert.Null(VirtualMachine.Identify("Dell Inc.", "XPS 15 9530"));
+        Assert.Null(VirtualMachine.Identify(null, null));
+
+        var files = new Dictionary<string, string> { ["sys_vendor"] = "VMware, Inc.", ["product_name"] = "VMware20,1" };
+        Assert.Equal("VMware", VirtualMachine.Detect(name => files.GetValueOrDefault(name)));
+        Assert.Null(VirtualMachine.Detect(_ => null));
+
+        // The setting to change, where it's known.
+        Assert.Contains("Optimize mouse for games to Always", VirtualMachine.MouseHint("VMware"));
+        Assert.Contains("Mouse Integration", VirtualMachine.MouseHint("VirtualBox"));
+        Assert.Contains("tablet device", VirtualMachine.MouseHint("QEMU"));
+        Assert.StartsWith("This PC is a Hyper-V virtual machine.", VirtualMachine.MouseHint("Hyper-V"));
+        Assert.Null(VirtualMachine.MouseHint(null));
+
+        // Only said where this PC's mouse can be used for other PCs at all.
+        using var unavailable = new LinuxInputCapture(new CaptureCore(_ => false, _ => false, () => [DeckScreen]), new CaptureContext(), null, "no desktop", hint: "a hint");
+        Assert.Null(unavailable.Hint);
+    }
+
+    [Fact]
     public void GNOME_barriers_go_on_the_outer_edges_clear_of_the_corners()
     {
         ScreenRect left = new(0, 0, 1920, 1080), right = new(1920, 0, 3840, 1080);

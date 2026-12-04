@@ -30,6 +30,15 @@
           </StackPanel>
         </Grid>
       </Border>
+      <Border Classes="card note" Margin="0,12,0,0" IsVisible="{Binding HasControlHint}">
+        <Grid ColumnDefinitions="Auto,*">
+          <Path Classes="icon" Data="{StaticResource IconInfo}" VerticalAlignment="Top" Margin="0,1,14,0" />
+          <StackPanel Grid.Column="1">
+            <TextBlock Classes="cardTitle" Text="In a virtual machine" />
+            <SelectableTextBlock Classes="cardText" Text="{Binding ControlHint}" />
+          </StackPanel>
+        </Grid>
+      </Border>
       <Border Classes="card problem" Margin="0,12,0,0" IsVisible="{Binding HasNetworkProblem}">
         <Grid ColumnDefinitions="Auto,*">
           <Path Classes="icon" Data="{StaticResource IconWarning}" Stroke="{DynamicResource BadBrush}"
@@ -45,12 +54,11 @@
       <TextBlock Classes="section" Text="Layout" />
       <Border Classes="card" Padding="20,16" IsVisible="{Binding HasLayout}">
         <StackPanel>
-          <Grid ColumnDefinitions="*,Auto">
-            <TextBlock Classes="cardText" Margin="0" Text="{Binding LayoutHint}" VerticalAlignment="Center" />
-            <Button Grid.Column="1" Content="Cancel" Command="{Binding CancelMoveCommand}" IsVisible="{Binding Moving}"
-                    Margin="16,0,0,0" />
-          </Grid>
-          <ItemsControl Name="LayoutItems" ItemsSource="{Binding Cells}" HorizontalAlignment="Center" Margin="0,14,0,0">
+          <TextBlock Classes="cardText" Margin="0"
+                     Text="Drag each PC to where it sits on your desk: press on it, hold the button and let go on its new place. Push the pointer past a screen's edge and it moves to the PC on that side." />
+          <!-- not clipped: a PC being dragged can leave the grid -->
+          <ItemsControl Name="LayoutItems" ItemsSource="{Binding Cells}" HorizontalAlignment="Center" Margin="0,14,0,0"
+                        ClipToBounds="False">
             <ItemsControl.ItemsPanel>
               <ItemsPanelTemplate>
                 <UniformGrid x:DataType="vm:DevicesViewModel" Rows="{Binding Rows}" Columns="{Binding Columns}" />
@@ -58,7 +66,7 @@
             </ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="vm:LayoutCellItem">
-                <Panel Classes="place" Classes.target="{Binding IsDropTarget}" Width="156" Height="130" Margin="5"
+                <Panel Classes="place" Width="156" Height="130" Margin="5"
                        PointerPressed="Place_PointerPressed" PointerMoved="Place_PointerMoved"
                        PointerReleased="Place_PointerReleased" PointerCaptureLost="Place_CaptureLost">
                   <!-- an empty place -->
@@ -68,8 +76,8 @@
                              HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding IsEmpty}" />
 
                   <!-- a PC -->
-                  <Border Classes="tile" Classes.selected="{Binding IsSelected}" Classes.offline="{Binding IsOffline}"
-                          IsVisible="{Binding HasMachine}" ToolTip.Tip="Drag to move it, or click it and then its new place.">
+                  <Border Classes="tile" Classes.offline="{Binding IsOffline}"
+                          IsVisible="{Binding HasMachine}" ToolTip.Tip="Drag to move it">
                     <Grid RowDefinitions="*,Auto,Auto">
                       <Border Classes="screen" Classes.self="{Binding IsSelf}" Classes.online="{Binding IsPeerOnline}">
                         <Panel>
@@ -104,6 +112,9 @@
                       </StackPanel>
                     </Grid>
                   </Border>
+
+                  <!-- where the dragged PC lands (over a PC already there: they swap) -->
+                  <Border Classes="dropSpot" IsVisible="{Binding IsDropTarget}" />
                 </Panel>
               </DataTemplate>
             </ItemsControl.ItemTemplate>

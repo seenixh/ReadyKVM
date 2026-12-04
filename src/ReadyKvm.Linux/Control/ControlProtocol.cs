@@ -164,6 +164,9 @@ internal sealed record ServiceStatus
     /// <summary>Why this PC's mouse and keyboard can't control other PCs, if they can't (and it's turned on).</summary>
     public string? ControlProblem { get; init; }
 
+    /// <summary>Something to change for this PC's mouse and keyboard to reach other PCs (a virtual machine's mouse).</summary>
+    public string? ControlHint { get; init; }
+
     /// <summary>The edges of this PC's screen that lead to other PCs now.</summary>
     public IReadOnlyList<string> LinkedEdges { get; init; } = [];
 
