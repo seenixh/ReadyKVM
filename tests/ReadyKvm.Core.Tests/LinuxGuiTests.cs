@@ -9,6 +9,7 @@ using ReadyKvm.Core.Updates;
 using ReadyKvm.Linux.Control;
 using ReadyKvm.Linux.Gui;
 using ReadyKvm.Linux.Gui.ViewModels;
+using ReadyKvm.Linux.Input.Capture;
 
 namespace ReadyKvm.Core.Tests;
 
@@ -448,7 +449,7 @@ public sealed class LinuxGuiTests
         Assert.Equal("Controlling", model.StatusTitle);
         Assert.Equal("This PC's mouse and keyboard are on GAMING-PC now.", model.Devices.PointerOn);
 
-        service.Status = SampleStatus() with { ControlProblem = "GNOME on Wayland doesn't let apps take the mouse at the screen's edge.", ControlMethod = null };
+        service.Status = SampleStatus() with { ControlProblem = PortalCapture.DeniedMessage, ControlMethod = null };
         await model.RefreshAsync();
         Assert.True(model.Devices.HasControlProblem);
         Assert.StartsWith("They can't now: GNOME", model.Settings.ControlDetail);
@@ -494,7 +495,7 @@ public sealed class LinuxGuiTests
             Draw(GuiPage.Devices, "gnome", SampleStatus() with
             {
                 ControlMethod = null,
-                ControlProblem = "GNOME on Wayland doesn't let apps take the mouse at the screen's edge. Choose \"GNOME on Xorg\" when you log in to use this PC's mouse and keyboard for other PCs",
+                ControlProblem = PortalCapture.AskingMessage,
             }, folder);
             Draw(GuiPage.Settings, "whole", SampleStatus(), folder, height: 2000);
             Draw(GuiPage.Sharing, "whole", SampleStatus(), folder, height: 1000);

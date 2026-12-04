@@ -5,7 +5,7 @@ namespace ReadyKvm.Linux.Input.Capture;
 /// <summary>How one kind of desktop (Wayland, X11) lets Ready KVM see and take this PC's mouse and keyboard.</summary>
 internal interface ICaptureBackend : IDisposable
 {
-    /// <summary>For messages: "Wayland" or "X11".</summary>
+    /// <summary>For messages: "Wayland", "X11" or "GNOME".</summary>
     string Name { get; }
 
     /// <summary>Why this PC's mouse and keyboard can't be used for other PCs, or null while they can.</summary>
@@ -140,6 +140,55 @@ internal static class EdgeStrips
             Edge.Left => point with { X = m.Left },
             _ => point with { X = m.Right - 1 },
         };
+    }
+
+    /// <summary>
+    /// The other way: a spot in Ready KVM's coordinates, in the desktop's (inside one of <paramref name="outputs"/>),
+    /// matched up as <see cref="ToScreen"/> does.
+    /// </summary>
+    public static (double X, double Y) ToDesktop(IReadOnlyList<ScreenRect> outputs, ScreenPoint point, IReadOnlyList<ScreenRect> monitors)
+    {
+        if (outputs.Count == 0)
+        {
+            return (point.X, point.Y);
+        }
+
+        double x = point.X, y = point.Y;
+        if (monitors.Count > 0)
+        {
+            ScreenRect from, to;
+            var sortedOutputs = outputs.OrderBy(o => o.Left).ThenBy(o => o.Top).ToList();
+            var sortedMonitors = monitors.OrderBy(m => m.Left).ThenBy(m => m.Top).ToList();
+            var found = CursorGeometry.FindMonitor(sortedMonitors, point.X, point.Y);
+            var index = found >= 0 ? found : CursorGeometry.NearestMonitor(sortedMonitors, point.X, point.Y);
+            if (sortedOutputs.Count == sortedMonitors.Count)
+            {
+                (to, from) = (sortedOutputs[index], sortedMonitors[index]);
+            }
+            else
+            {
+                (to, from) = (ScreenRect.Union(outputs), ScreenRect.Union(monitors));
+            }
+
+            x = to.Left + ((point.X - from.Left) * (double)to.Width / Math.Max(1, from.Width));
+            y = to.Top + ((point.Y - from.Top) * (double)to.Height / Math.Max(1, from.Height));
+        }
+
+        // On a screen: the nearest one if it's between them.
+        var inside = outputs.FirstOrDefault(o => x >= o.Left && x < o.Right && y >= o.Top && y < o.Bottom);
+        if (inside == default)
+        {
+            inside = outputs.MinBy(o => Distance(o, x, y));
+        }
+
+        return (Math.Clamp(x, inside.Left, inside.Right - 1), Math.Clamp(y, inside.Top, inside.Bottom - 1));
+    }
+
+    private static double Distance(ScreenRect r, double x, double y)
+    {
+        var dx = Math.Max(Math.Max(r.Left - x, 0), x - (r.Right - 1));
+        var dy = Math.Max(Math.Max(r.Top - y, 0), y - (r.Bottom - 1));
+        return (dx * dx) + (dy * dy);
     }
 
     private static bool Overlaps(int a1, int a2, int b1, int b2) => a1 < b2 && b1 < a2;

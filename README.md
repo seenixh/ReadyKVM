@@ -85,9 +85,13 @@ depends on the desktop:
   the desktop allows that.
 - **X11**: Ready KVM watches the pointer and keyboard (XInput 2) and takes them while the pointer is on
   another PC.
-- **GNOME on Wayland** doesn't let apps take the mouse at the screen's edge. Choose *GNOME on Xorg* when you
-  log in (the cog on the login screen) to use the mouse and keyboard there; other PCs can still control a
-  GNOME PC either way.
+- **GNOME on Wayland** (GNOME 45 or later, such as Ubuntu 24.04 and newer): GNOME doesn't let apps place
+  strips at the edges, so Ready KVM uses GNOME's input capture instead, as other mouse-sharing apps do. It
+  asks GNOME to watch each screen edge that leads to another PC; when the pointer pushes against one, GNOME
+  hands the mouse and keyboard to Ready KVM until the pointer comes back. When Ready KVM starts, GNOME asks
+  whether it may do this: allow it (depending on the GNOME version, it asks once or at each login). If you
+  said no, turn *Control other PCs* off and on in *Settings* to be asked again. GNOME 44 and older don't
+  have input capture; choose *GNOME on Xorg* when you log in there.
 
 *Settings → Mouse and keyboard* turns this off, and sets whether the corners switch PCs and whether the
 shortcuts work. Letters follow your keyboard layout (an AZERTY A arrives as A); other keys are sent by their
@@ -264,11 +268,13 @@ src/ReadyKvm.Windows   Windows platform: low-level hooks (WH_MOUSE_LL / WH_KEYBO
                        monitors, DPAPI, network profiles (Network List Manager), lock screen helper
 src/ReadyKvm.App       WPF app: Fluent UI, tray icon, clipboard access, overlay windows
 src/ReadyKvm.Linux     the readykvm command: uinput virtual devices, key mapping, XRandR monitors, Wayland clipboard,
-                       this PC's own mouse and keyboard (Input/Capture: Wayland edge strips, X11 XInput 2),
+                       this PC's own mouse and keyboard (Input/Capture: Wayland edge strips, GNOME's input
+                       capture portal with an EI receiver, X11 XInput 2),
                        the control socket, the updater, and the window (Avalonia, in Gui/)
 linux/                 Linux installer, systemd user service, app menu entry and package script
-tests/ReadyKvm.Core.Tests  236 unit and loopback integration tests (the Linux window's pages are drawn off-screen,
-                       and the Wayland edge capture runs against a pretend Wayland desktop)
+tests/ReadyKvm.Core.Tests  245 unit and loopback integration tests (the Linux window's pages are drawn off-screen,
+                       the Wayland edge capture runs against a pretend Wayland desktop, and the GNOME capture
+                       against a pretend input capture portal and EI server)
 ```
 
 **Controller model.** Whichever PC has the physical mouse and keyboard you're using is the controller.
@@ -328,7 +334,8 @@ as SYSTEM.
   more PCs.
 - **The Linux version is new.** It has connected, paired and shared text, pictures and files both ways on
   SteamOS and an Ubuntu virtual machine, but is otherwise lightly tested. Controlling other PCs from Linux
-  (0.7.0) has been tested against a pretend Wayland desktop and with simulated X11 input only so far. See
+  (0.7.0) has been tested against a pretend Wayland desktop and with simulated X11 input only so far, and
+  GNOME's input capture (0.8.0) against a pretend portal and EI server. See
   [Linux](#linux) for what it can't do yet.
 - With the installer's lock screen helper, a locked PC's lock screen can be used from your other PCs. These
   still can't be operated remotely:

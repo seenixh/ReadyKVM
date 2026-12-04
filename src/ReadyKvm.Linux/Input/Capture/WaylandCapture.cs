@@ -274,15 +274,103 @@ internal sealed class WaylandCapture : ICaptureBackend
         _stripsDirty = true;
     }
 
-    private static string MissingProtocol(string name)
-    {
-        var desktop = Environment.GetEnvironmentVariable("XDG_CURRENT_DESKTOP") ?? string.Empty;
-        if (desktop.Contains("GNOME", StringComparison.OrdinalIgnoreCase))
-        {
-            return "GNOME on Wayland doesn't let apps take the mouse at the screen's edge. Choose \"GNOME on Xorg\" when you log in to use this PC's mouse and keyboard for other PCs";
-        }
+    private static string MissingProtocol(string name) =>
+        $"this desktop doesn't offer what's needed to take the mouse at the screen's edge ({name})";
 
-        return $"this desktop doesn't offer what's needed to take the mouse at the screen's edge ({name})";
+    /// <summary>True if a desktop offering <paramref name="globals"/> lets Ready KVM watch its edges this way.</summary>
+    public static bool CanCapture(IReadOnlySet<string> globals) =>
+        globals.Contains(LayerShell) && globals.Contains(Constraints) && globals.Contains(RelativePointers);
+
+    /// <summary>
+    /// What the desktop offers (the names of its globals), or null if it couldn't be asked in time. Used to choose
+    /// between edge strips and the input capture portal (GNOME).
+    /// </summary>
+    public static IReadOnlySet<string>? ProbeGlobals(Func<IWaylandSocket> connect, TimeSpan timeout)
+    {
+        IWaylandSocket? socket = null;
+        try
+        {
+            socket = connect();
+            var connected = socket;
+            var work = Task.Run(() => ReadGlobals(connected));
+            return work.Wait(timeout) ? work.Result : null;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or AggregateException)
+        {
+            Log.Info($"Wayland: couldn't ask the desktop what it offers: {ex.Message}");
+            return null;
+        }
+        finally
+        {
+            socket?.Dispose(); // a read still waiting ends
+        }
+    }
+
+    private static HashSet<string> ReadGlobals(IWaylandSocket socket)
+    {
+        const uint registry = DisplayId + 1, callback = DisplayId + 2;
+        socket.Send(
+            [.. new WaylandRequest(DisplayId, DisplayGetRegistry).Uint(registry).ToBytes(), .. new WaylandRequest(DisplayId, DisplaySync).Uint(callback).ToBytes()],
+            []);
+        var names = new HashSet<string>();
+        var buffer = new byte[WaylandRequest.MaxSize * 4];
+        var filled = 0;
+        while (true)
+        {
+            var fds = new List<int>();
+            var count = socket.Receive(buffer.AsSpan(filled), fds);
+            foreach (var fd in fds)
+            {
+                Libc.close(fd);
+            }
+
+            if (count <= 0)
+            {
+                throw new IOException("the desktop closed the connection");
+            }
+
+            filled += count;
+            var offset = 0;
+            while (filled - offset >= 8)
+            {
+                var id = BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan(offset));
+                var word = BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan(offset + 4));
+                var size = (int)(word >> 16);
+                if (size < 8 || size % 4 != 0)
+                {
+                    throw new InvalidDataException($"bad Wayland message size {size}");
+                }
+
+                if (filled - offset < size)
+                {
+                    break;
+                }
+
+                var opcode = (ushort)(word & 0xFFFF);
+                if (id == registry && opcode == RegistryGlobal)
+                {
+                    var args = new WaylandArgs(buffer.AsSpan(offset + 8, size - 8));
+                    args.Uint(); // name
+                    if (args.String() is { } name)
+                    {
+                        names.Add(name);
+                    }
+                }
+                else if (id == callback && opcode == CallbackDone)
+                {
+                    return names;
+                }
+                else if (id == DisplayId && opcode == DisplayError)
+                {
+                    throw new IOException("the desktop refused the question");
+                }
+
+                offset += size;
+            }
+
+            buffer.AsSpan(offset, filled - offset).CopyTo(buffer);
+            filled -= offset;
+        }
     }
 
     private void Loop()
@@ -1257,7 +1345,7 @@ internal sealed class WaylandCapture : ICaptureBackend
         return fd; // zero-filled: see-through
     }
 
-    private static MouseButton? ToButton(uint code) => code switch
+    internal static MouseButton? ToButton(uint code) => code switch
     {
         0x110 => MouseButton.Left,    // BTN_LEFT
         0x111 => MouseButton.Right,   // BTN_RIGHT

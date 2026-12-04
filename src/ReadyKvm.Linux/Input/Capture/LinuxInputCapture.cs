@@ -9,7 +9,7 @@ namespace ReadyKvm.Linux.Input.Capture;
 /// <summary>
 /// Lets this PC's own mouse and keyboard control other PCs, like Ready KVM on Windows: the engine is told what the
 /// mouse and keyboard do, and while the pointer is on another PC, the desktop is asked to hand them over. How
-/// depends on the desktop: <see cref="WaylandCapture"/> or <see cref="X11Capture"/>.
+/// depends on the desktop: <see cref="WaylandCapture"/>, <see cref="PortalCapture"/> (GNOME) or <see cref="X11Capture"/>.
 /// </summary>
 internal sealed class LinuxInputCapture : IInputCapture, IDisposable
 {
@@ -37,7 +37,7 @@ internal sealed class LinuxInputCapture : IInputCapture, IDisposable
 
     public bool IsRunning => _running;
 
-    /// <summary>"Wayland" or "X11", or null when this desktop can't be used.</summary>
+    /// <summary>"Wayland", "X11" or "GNOME", or null when this desktop can't be used.</summary>
     public string? Method => _backend?.Name;
 
     /// <summary>Watching the mouse and keyboard now (running, and turned on in the settings).</summary>
@@ -63,6 +63,20 @@ internal sealed class LinuxInputCapture : IInputCapture, IDisposable
         if (WaylandCapture.FindSocket() is { } socket)
         {
             // An X11 app on Wayland (Xwayland) only sees the mouse over its own windows: no fallback to X11.
+            var globals = WaylandCapture.ProbeGlobals(() => UnixWaylandSocket.Connect(socket), TimeSpan.FromSeconds(3));
+            if (globals is not null && !WaylandCapture.CanCapture(globals))
+            {
+                // No edge strips here (GNOME): the desktop's input capture portal hands the mouse over instead.
+                var gnome = PortalCapture.IsGnome();
+                return new LinuxInputCapture(core, context, new PortalCapture(
+                    core,
+                    context,
+                    () => new DBusInputCapturePortal(),
+                    PortalCapture.LoadToken,
+                    PortalCapture.SaveToken,
+                    name: gnome ? "GNOME" : "the desktop's input capture"));
+            }
+
             core.ReturnInset = EdgeStrips.CornerMargin;
             return new LinuxInputCapture(core, context, new WaylandCapture(core, context, () => UnixWaylandSocket.Connect(socket)));
         }

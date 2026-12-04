@@ -168,6 +168,23 @@ internal sealed unsafe class UnixWaylandSocket : IWaylandSocket
         _fd = fd;
     }
 
+    /// <summary>
+    /// A connection that's already open (the EI connection the input capture portal hands over). Takes ownership.
+    /// The other end may have made it non-blocking; reads here wait on their own thread, so it's made blocking.
+    /// </summary>
+    public static UnixWaylandSocket FromFd(int fd)
+    {
+        var flags = Libc.fcntl(fd, Libc.F_GETFL, 0);
+        if (flags >= 0 && (flags & Libc.O_NONBLOCK) != 0 && Libc.fcntl(fd, Libc.F_SETFL, flags & ~Libc.O_NONBLOCK) < 0)
+        {
+            var error = Libc.Error("setting up the input connection");
+            Libc.close(fd);
+            throw error;
+        }
+
+        return new UnixWaylandSocket(fd);
+    }
+
     public static UnixWaylandSocket Connect(string path)
     {
         var name = Encoding.UTF8.GetBytes(path);

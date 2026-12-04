@@ -413,6 +413,301 @@ public sealed class LinuxControlTests : IAsyncDisposable
         Assert.Empty(desktop.Errors);
     }
 
+    // ---- GNOME: the input capture portal ---------------------------------------------------------------------
+
+    [Fact]
+    public async Task On_GNOME_the_portal_hands_the_mouse_and_keyboard_to_the_other_pc()
+    {
+        var gnome = new FakeGnomeDesktop([DeckScreen]);
+        var rig = await CreateRigAsync((core, context) =>
+        {
+            var inject = context.InjectMove;
+            context.InjectMove = p =>
+            {
+                inject(p);
+                gnome.Warp(p.X, p.Y); // Ready KVM's virtual mouse moves the real pointer
+            };
+            return new PortalCapture(core, context, () => gnome, closeFd: _ => { });
+        }, returnInset: 0);
+        var core = rig.Capture.Core;
+
+        // A barrier on the right edge only (the PC is to the right), clear of the corners, over a working EI connection.
+        await WaitUntil(() => gnome.Enabled && gnome.Eis?.Ready == true);
+        Assert.Equal([new PortalBarrier(1, 1280, 24, 1280, 775)], gnome.Barriers);
+        Assert.Equal("GNOME", rig.Capture.Method);
+        Assert.Null(rig.Capture.Problem);
+        var eis = gnome.Eis!;
+        Assert.Equal("Ready KVM", eis.ClientName);
+        Assert.Equal(EiReceiver.ContextReceiver, eis.ContextType);
+
+        // The user moves the mouse to the right edge, and on: GNOME hands the mouse over, and it stays handed over.
+        gnome.MoveMouse(800, 0);
+        var activate = await rig.Next<ActivateMessage>();
+        Assert.Equal(CursorGeometry.EntryInset, activate.X);
+        await WaitUntil(() => core.Mode == CaptureMode.Held);
+        Assert.True(gnome.Active);
+        Assert.Empty(gnome.Releases);
+        Assert.Equal((1279.0, 400.0), gnome.Pointer);
+
+        // Everything goes to the other PC.
+        gnome.MoveMouse(30, 12);
+        var move = await rig.Next<MouseMoveMessage>();
+        Assert.Equal((activate.X + 30, activate.Y + 12), (move.X, move.Y));
+
+        gnome.Key(30, down: true);
+        Assert.Equal(new KeyMessage(0x41, 0x1E, false, false), await rig.Next<KeyMessage>());
+        gnome.Key(30, down: false);
+        Assert.True((await rig.Next<KeyMessage>()).Up);
+
+        gnome.Button(0x110, down: true);
+        Assert.Equal(new MouseButtonMessage(MouseButton.Left, true), await rig.Next<MouseButtonMessage>());
+        gnome.Button(0x110, down: false);
+        Assert.Equal(new MouseButtonMessage(MouseButton.Left, false), await rig.Next<MouseButtonMessage>());
+
+        gnome.Scroll(120); // a notch down
+        Assert.Equal(new MouseWheelMessage(-120, false), await rig.Next<MouseWheelMessage>());
+        await Task.Delay(50);
+        Assert.Empty(rig.Received.OfType<MouseWheelMessage>()); // the smooth value of the same notch isn't sent again
+
+        eis.Ping();
+        await WaitUntil(() => eis.Pongs == 1);
+
+        // Back through the PC's left edge: GNOME gets the mouse and keyboard back, with the pointer where the
+        // engine says (just inside the edge).
+        for (var i = 0; i < 6 && core.Mode == CaptureMode.Held; i++)
+        {
+            gnome.MoveMouse(-400, 0);
+            await Task.Delay(30);
+        }
+
+        await rig.Next<DeactivateMessage>();
+        await WaitUntil(() => !gnome.Active && core.Mode == CaptureMode.Free);
+        var release = Assert.Single(gnome.Releases);
+        Assert.Equal(1u, release.ActivationId);
+        Assert.Equal(1279 - CursorGeometry.EntryInset, release.Cursor!.Value.X);
+        Assert.Equal(release.Cursor.Value, gnome.Pointer);
+
+        // Straight back to the edge works again (once the return guard is over).
+        await Task.Delay(CaptureCore.ReturnGuardMs + 50);
+        gnome.MoveMouse(100, 0);
+        await rig.Next<ActivateMessage>();
+        await WaitUntil(() => core.Mode == CaptureMode.Held);
+
+        // GNOME takes the mouse back (its own shortcut): the pointer comes home, and nothing is given back twice.
+        gnome.BreakCapture();
+        await rig.Next<DeactivateMessage>();
+        await WaitUntil(() => core.Mode == CaptureMode.Free && rig.Engine.IsCursorHere);
+        await Task.Delay(50);
+        Assert.Single(gnome.Releases);
+        Assert.Empty(gnome.Errors);
+        Assert.Empty(eis.Errors);
+    }
+
+    [Fact]
+    public async Task On_GNOME_the_barriers_follow_the_layout_the_settings_and_the_screens()
+    {
+        var gnome = new FakeGnomeDesktop([DeckScreen]);
+        var rig = await CreateRigAsync((core, context) => new PortalCapture(core, context, () => gnome, closeFd: _ => { }), returnInset: 0);
+        await WaitUntil(() => gnome.Enabled && gnome.Barriers.Count == 1 && gnome.Barriers[0].X1 == 1280);
+
+        // The PC goes below this one.
+        rig.Layout.Resize(2, 1);
+        rig.Layout.Place(rig.PcId, 1, 0);
+        rig.Capture.Refresh();
+        await WaitUntil(() => gnome.Enabled && gnome.Barriers.SequenceEqual([new PortalBarrier(1, 24, 800, 1255, 800)]));
+
+        // Corners allowed: the whole edge.
+        rig.Settings.Update(s => s.BlockCornerSwitching = false);
+        rig.Capture.Refresh();
+        await WaitUntil(() => gnome.Enabled && gnome.Barriers.SequenceEqual([new PortalBarrier(1, 0, 800, 1279, 800)]));
+
+        // GNOME stops capturing for a moment: Ready KVM turns it back on.
+        gnome.DisableCapture();
+        await WaitUntil(() => gnome.Enabled);
+
+        // The screens change: the barriers are placed again for them.
+        gnome.ChangeZones([new ScreenRect(0, 0, 1920, 1080)]);
+        await WaitUntil(() => gnome.Enabled && gnome.Barriers.SequenceEqual([new PortalBarrier(1, 0, 1080, 1919, 1080)]));
+
+        // Turned off, then on: no new question (the session stays).
+        rig.Settings.Update(s => s.ControlOtherPcs = false);
+        rig.Capture.Refresh();
+        await WaitUntil(() => !gnome.Enabled);
+        Assert.False(rig.Capture.IsActive);
+
+        rig.Settings.Update(s => s.ControlOtherPcs = true);
+        rig.Capture.Refresh();
+        await WaitUntil(() => gnome.Enabled);
+        Assert.Equal(1, gnome.Sessions);
+        Assert.Empty(gnome.Errors);
+    }
+
+    [Fact]
+    public async Task On_GNOME_a_push_the_engine_turns_down_gives_the_mouse_straight_back()
+    {
+        var gnome = new FakeGnomeDesktop([DeckScreen]);
+        var moves = new ConcurrentQueue<MouseHookEvent>();
+        var core = new CaptureCore(e => { moves.Enqueue(e); return false; }, _ => false, () => [DeckScreen]);
+        var context = new CaptureContext { Monitors = () => [DeckScreen], LinkedEdges = () => [Edge.Right] };
+        using var capture = new LinuxInputCapture(core, context, new PortalCapture(core, context, () => gnome, closeFd: _ => { }));
+        capture.Start();
+        await WaitUntil(() => gnome.Enabled);
+
+        // From the middle down to the right: GNOME says where the pointer would have gone (past the edge).
+        gnome.MoveMouse(800, 300);
+        await WaitUntil(() => gnome.Releases.Count == 1);
+        Assert.Equal((1u, (1279.0, 700.0)), (gnome.Releases[0].ActivationId, gnome.Releases[0].Cursor!.Value));
+        Assert.Contains(moves, e => e.X == 1280 && e.Y == 700); // the engine was told of the push past the edge
+        Assert.Equal(CaptureMode.Free, core.Mode);
+        Assert.False(gnome.Active);
+        Assert.Null(capture.Problem);
+        Assert.Empty(gnome.Errors);
+    }
+
+    [Fact]
+    public async Task GNOME_asks_first_and_a_no_is_explained_until_asked_again()
+    {
+        var gnome = new FakeGnomeDesktop([DeckScreen]) { Allow = false, Version = 2, IssueToken = "remember-me" };
+        string? saved = null;
+        var enabled = true;
+        var core = new CaptureCore(_ => false, _ => false, () => [DeckScreen]);
+        var context = new CaptureContext { Monitors = () => [DeckScreen], LinkedEdges = () => [Edge.Right], Enabled = () => enabled };
+        using var capture = new LinuxInputCapture(core, context, new PortalCapture(core, context, () => gnome, () => saved, t => saved = t, _ => { }));
+        capture.Start();
+
+        await WaitUntil(() => capture.Problem == PortalCapture.DeniedMessage);
+        await Task.Delay(100);
+        Assert.Equal(1, gnome.Sessions); // not asked again on its own
+        Assert.False(gnome.Enabled);
+
+        // Turned off and on in Settings: asked again, and allowed this time.
+        gnome.Allow = true;
+        enabled = false;
+        capture.Refresh();
+        enabled = true;
+        capture.Refresh();
+        await WaitUntil(() => gnome.Enabled && capture.Problem is null);
+        Assert.Equal(2, gnome.Sessions);
+        Assert.Null(gnome.OfferedToken);
+        Assert.Equal("remember-me", saved);
+
+        // GNOME ends the session: explained, and not started again until turned off and on; then the token
+        // spares the user the question.
+        gnome.CloseSession();
+        await WaitUntil(() => capture.Problem?.Contains("stopped sharing", StringComparison.Ordinal) == true);
+        Assert.Equal(2, gnome.Sessions);
+        enabled = false;
+        capture.Refresh();
+        enabled = true;
+        capture.Refresh();
+        await WaitUntil(() => gnome.Enabled && capture.Problem is null);
+        Assert.Equal(3, gnome.Sessions);
+        Assert.Equal("remember-me", gnome.OfferedToken);
+        Assert.Empty(gnome.Errors);
+    }
+
+    [Fact]
+    public async Task A_GNOME_without_input_capture_says_why()
+    {
+        var gnome = new FakeGnomeDesktop([DeckScreen]) { Available = false };
+        var core = new CaptureCore(_ => false, _ => false, () => [DeckScreen]);
+        using var capture = new LinuxInputCapture(core, new CaptureContext(), new PortalCapture(core, new CaptureContext(), () => gnome, closeFd: _ => { }));
+        capture.Start();
+        await WaitUntil(() => capture.Problem is not null);
+        Assert.Equal(PortalCapture.NoPortalMessage, capture.Problem);
+        Assert.Contains("GNOME 45", capture.Problem);
+        Assert.Equal(0, gnome.Sessions);
+    }
+
+    [Fact]
+    public void GNOME_barriers_go_on_the_outer_edges_clear_of_the_corners()
+    {
+        ScreenRect left = new(0, 0, 1920, 1080), right = new(1920, 0, 3840, 1080);
+        var barriers = PortalCapture.PlaceBarriers([left, right], [Edge.Top, Edge.Right, Edge.Left, Edge.Right], blockCorners: true);
+        Assert.Equal(
+            [
+                new PortalBarrier(1, 0, 24, 0, 1055),       // the left screen's left edge
+                new PortalBarrier(2, 24, 0, 1895, 0),       // its top
+                new PortalBarrier(3, 3840, 24, 3840, 1055), // the right screen's right edge: one past its last pixel
+                new PortalBarrier(4, 1944, 0, 3815, 0),     // its top
+            ],
+            barriers.Select(b => b.Position));
+        Assert.Equal([(left, Edge.Left), (left, Edge.Top), (right, Edge.Right), (right, Edge.Top)], barriers.Select(b => (b.Zone, b.Edge)));
+
+        var whole = PortalCapture.PlaceBarriers([left], [Edge.Bottom], blockCorners: false);
+        Assert.Equal(new PortalBarrier(1, 0, 1080, 1919, 1080), Assert.Single(whole).Position);
+    }
+
+    [Fact]
+    public void A_spot_maps_to_the_desktops_coordinates_and_back()
+    {
+        // Scaled screens: GNOME's coordinates are half the monitors'.
+        ScreenRect[] zones = [new(0, 0, 1280, 720), new(1280, 0, 2560, 720)];
+        ScreenRect[] monitors = [new(0, 0, 2560, 1440), new(2560, 0, 5120, 1440)];
+        Assert.Equal((1500.0, 50.0), EdgeStrips.ToDesktop(zones, new ScreenPoint(3000, 100), monitors));
+        var onEdge = EdgeStrips.ToScreen(zones, zones[1], Edge.Right, 50, 0, monitors);
+        Assert.Equal(new ScreenPoint(5119, 100), onEdge);
+        Assert.Equal((2559.0, 50.0), EdgeStrips.ToDesktop(zones, onEdge, monitors));
+
+        // Different counts: the whole desktop onto all the monitors.
+        Assert.Equal((960.0, 540.0), EdgeStrips.ToDesktop([new ScreenRect(0, 0, 1920, 1080)], new ScreenPoint(1280, 400), [new(0, 0, 1280, 800), new(1280, 0, 2560, 800)]));
+
+        // Off every screen: onto the nearest.
+        Assert.Equal((0.0, 400.0), EdgeStrips.ToDesktop([DeckScreen], new ScreenPoint(-50, 400), [DeckScreen]));
+    }
+
+    [Fact]
+    public async Task The_EI_receiver_shakes_hands_binds_the_seat_and_reads_input()
+    {
+        var eis = new FakeEis();
+        var sink = new RecordingSink();
+        using (var receiver = new EiReceiver(eis, sink, "Test", _ => { }))
+        {
+            receiver.Start();
+            await WaitUntil(() => eis.Ready && receiver.Devices.Count == 2);
+            Assert.Equal("Test", eis.ClientName);
+            Assert.Equal(EiReceiver.Interfaces.Order(), eis.Interfaces.Keys.Order());
+            Assert.All(eis.Interfaces.Values, version => Assert.Equal(1u, version));
+            Assert.Equal(["captured keyboard", "captured pointer"], receiver.Devices.Order());
+
+            eis.StartEmulating();
+            eis.Motion(1.5, -2.25);
+            eis.Button(0x111, down: true);
+            eis.Scroll(-240); // two notches up
+            eis.TouchpadScroll(15); // about a notch down, smoothly
+            eis.Key(57, down: true);
+            eis.Ping();
+            await WaitUntil(() => eis.Pongs == 1 && sink.Events.Count >= 5);
+            Assert.Equal(["motion 1.5 -2.25", "button 273 down", "scroll 0 -240", "scroll 0 120", "key 57 down"], sink.Events);
+        }
+
+        Assert.True(eis.ClientDisconnected);
+        Assert.Null(sink.Ended); // ended by Ready KVM: not reported
+        Assert.Empty(eis.Errors);
+
+        // The desktop ends it: reported.
+        var ended = new FakeEis();
+        var sink2 = new RecordingSink();
+        using var second = new EiReceiver(ended, sink2, closeFd: _ => { });
+        second.Start();
+        await WaitUntil(() => ended.Ready);
+        ended.Disconnect();
+        await WaitUntil(() => sink2.Ended is not null);
+    }
+
+    [Fact]
+    public void Edge_strips_or_the_portal_is_chosen_by_asking_the_desktop()
+    {
+        var kde = WaylandCapture.ProbeGlobals(() => new FakeEdgeDesktop([DeckScreen]), TimeSpan.FromSeconds(5));
+        Assert.NotNull(kde);
+        Assert.True(WaylandCapture.CanCapture(kde));
+
+        var gnome = WaylandCapture.ProbeGlobals(() => new FakeEdgeDesktop([DeckScreen], layerShell: false), TimeSpan.FromSeconds(5));
+        Assert.NotNull(gnome);
+        Assert.Contains("wl_seat", gnome);
+        Assert.False(WaylandCapture.CanCapture(gnome));
+    }
+
     // ---- the rig: this PC (a Steam Deck) with its engine, and a PC to its right ----------------------------------
 
     private async Task<Rig> CreateRigAsync(Func<CaptureCore, CaptureContext, ICaptureBackend> backend, int returnInset)
@@ -551,6 +846,47 @@ public sealed class LinuxControlTests : IAsyncDisposable
 
         public void Dispose()
         {
+        }
+    }
+
+    /// <summary>Writes down what an EI receiver reads.</summary>
+    private sealed class RecordingSink : IEiSink
+    {
+        private readonly List<string> _events = [];
+
+        public List<string> Events
+        {
+            get
+            {
+                lock (_events)
+                {
+                    return [.. _events];
+                }
+            }
+        }
+
+        public string? Ended { get; private set; }
+
+        public void Motion(double dx, double dy) => Add($"motion {dx} {dy}");
+
+        public void Button(uint code, bool down) => Add($"button {code} {(down ? "down" : "up")}");
+
+        public void Scroll(int x120, int y120) => Add($"scroll {x120} {y120}");
+
+        public void Key(ushort code, bool down) => Add($"key {code} {(down ? "down" : "up")}");
+
+        public void Keymap(int fd, uint size) => Add($"keymap {size}");
+
+        public void Group(uint group) => Add($"group {group}");
+
+        void IEiSink.Ended(string reason) => Ended = reason;
+
+        private void Add(string item)
+        {
+            lock (_events)
+            {
+                _events.Add(item);
+            }
         }
     }
 

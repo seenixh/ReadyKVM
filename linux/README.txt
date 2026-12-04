@@ -4,7 +4,9 @@ Ready KVM for Linux
 One mouse and keyboard for all your PCs, Linux and Windows, with a shared clipboard. Push the pointer past
 the edge of this PC's screen and it moves to the PC beside it; other PCs can move onto this one the same way.
 Works on Ubuntu, Debian, Arch, SteamOS (desktop mode) and similar 64-bit systems, with X11 or Wayland
-(KDE Plasma, Sway, Hyprland; on GNOME, choose "GNOME on Xorg" to use this PC's mouse for other PCs).
+(KDE Plasma, GNOME 45 or later, Sway, Hyprland). On GNOME, when Ready KVM starts, GNOME asks whether it may
+use the mouse and keyboard at the screen's edges: allow it. Depending on the GNOME version, it asks once or
+at each login.
 
 Install
   sh install.sh
