@@ -33,8 +33,17 @@ public sealed class KvmEngine : IDisposable
     private const long SwitchDebounceMs = 120;
     private const int HomeInset = 48;
 
-    /// <summary>After entering a PC, the pointer must move this far in before it can leave through the same edge.</summary>
+    /// <summary>After entering a PC, the pointer must move this far in before it can leave through the same edge...</summary>
     private const int EntryGuardPixels = 32;
+
+    /// <summary>
+    /// ...or this long must pass. Long enough that a hand wobble right after crossing doesn't bounce the pointer
+    /// straight back, short enough that pushing back on purpose gets through.
+    /// </summary>
+    private const long EntryGuardMs = 400;
+
+    /// <summary>How often the log may say the same reason for holding the pointer at an edge with a PC beyond it.</summary>
+    private const long HeldAtEdgeLogMs = 10_000;
 
     /// <summary>Physical movement needed (within a short window) before a controlled PC takes control back.</summary>
     private const int ReclaimMovePixels = 16;
@@ -72,6 +81,8 @@ public sealed class KvmEngine : IDisposable
     private bool _suspended;
     private string? _suspendReason;
     private long _lastSwitchTicks;
+    private string? _heldAtEdgeReason;
+    private long _heldAtEdgeTicks;
     private bool _ctrlDown;
     private bool _altDown;
     private Guid _dragOutId;
@@ -583,11 +594,17 @@ public sealed class KvmEngine : IDisposable
 
                 if (_settings().BlockCornerSwitching && CursorGeometry.IsNearCorner(_localMonitors, move.Position, edge, CornerGuardPixels))
                 {
+                    if (_layout().Neighbor(_localId, edge) is Guid beyond && beyond != _localId)
+                    {
+                        NoteHeldAtEdgeLocked($"a corner of the screen, and \"Don't switch PCs at screen corners\" is on ({NameOf(beyond)} is beyond)");
+                    }
+
                     return false;
                 }
 
                 if (_layout().Neighbor(_localId, edge, IsRoutableLocked) is not Guid target || target == _localId)
                 {
+                    NoteUnreachableNeighborLocked(_localId, edge);
                     return false;
                 }
 
@@ -674,15 +691,21 @@ public sealed class KvmEngine : IDisposable
                 var result = CursorGeometry.Move(peer.Monitors, _remotePos, dx, dy);
                 var remoteBounds = ScreenRect.Union(peer.Monitors);
                 UpdateEntryGuard(remoteBounds, result.Position);
-                if (result.Exit is Edge edge && !Debounced() && !IsEntryGuarded(edge)
-                    && _layout().Neighbor(_active, edge, IsRoutableLocked) is Guid target && target != _active)
+                if (result.Exit is Edge edge && !Debounced() && !IsEntryGuarded(edge))
                 {
-                    var targetMonitors = MonitorsOf(target);
-                    if (targetMonitors.Count > 0)
+                    if (_layout().Neighbor(_active, edge, IsRoutableLocked) is Guid target && target != _active)
                     {
-                        var entry = CursorGeometry.MapEntry(edge, remoteBounds, result.Position, targetMonitors);
-                        SwitchLocked(target, entry, edge);
-                        return true;
+                        var targetMonitors = MonitorsOf(target);
+                        if (targetMonitors.Count > 0)
+                        {
+                            var entry = CursorGeometry.MapEntry(edge, remoteBounds, result.Position, targetMonitors);
+                            SwitchLocked(target, entry, edge);
+                            return true;
+                        }
+                    }
+                    else
+                    {
+                        NoteUnreachableNeighborLocked(_active, edge);
                     }
                 }
 
@@ -856,8 +879,41 @@ public sealed class KvmEngine : IDisposable
 
     /// <summary>
     /// Stops a hand wobble right after crossing from bouncing the pointer straight back through the same edge.
+    /// Only for a moment: a pointer left near that edge (on a scroll bar, say) can still be pushed back through it.
     /// </summary>
-    private bool IsEntryGuarded(Edge exit) => _entryEdge == exit;
+    private bool IsEntryGuarded(Edge exit) =>
+        _entryEdge == exit && Environment.TickCount64 - _lastSwitchTicks < EntryGuardMs;
+
+    /// <summary>A PC lies beyond this edge in the layout, but the pointer can't go there: the log says why.</summary>
+    private void NoteUnreachableNeighborLocked(Guid from, Edge edge)
+    {
+        if (_layout().Neighbor(from, edge) is not Guid beyond || beyond == from)
+        {
+            return; // nothing beyond this edge: pushing against it is just the end of the screen
+        }
+
+        var peer = beyond == _localId ? null : _peers.Get(beyond);
+        var why = beyond == _localId ? "sharing is paused on this PC"
+            : peer is not { IsConnected: true } ? $"{NameOf(beyond)} isn't connected"
+            : peer.Suspended ? $"{NameOf(beyond)} has paused sharing"
+            : peer.Monitors.Count == 0 ? $"{NameOf(beyond)} hasn't said what screens it has"
+            : $"{NameOf(beyond)} can't take the pointer";
+        NoteHeldAtEdgeLocked(why);
+    }
+
+    /// <summary>Logs why a push against an edge didn't cross, without repeating the same reason every move.</summary>
+    private void NoteHeldAtEdgeLocked(string reason)
+    {
+        var now = Environment.TickCount64;
+        if (reason == _heldAtEdgeReason && now - _heldAtEdgeTicks < HeldAtEdgeLogMs)
+        {
+            return;
+        }
+
+        _heldAtEdgeReason = reason;
+        _heldAtEdgeTicks = now;
+        Log.Info($"Pointer held at the edge: {reason}");
+    }
 
     private void ReturnHomeLocked(bool sendDeactivate)
     {

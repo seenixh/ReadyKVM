@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net;
 using ReadyKvm.Core.Engine;
 using ReadyKvm.Core.Geometry;
@@ -279,6 +280,54 @@ public sealed class LinuxControlTests : IAsyncDisposable
         Assert.False(core.Moved(back, back with { X = 1279 }, 3, 0, injected: false));
         Assert.False(core.Moved(back with { X = 1279 }, back with { X = 1200 }, 0, 0, injected: false));
         Assert.True(core.Moved(back with { X = 1200 }, back with { X = 1279 }, 4, 0, injected: false));
+        Assert.Equal(2, backend.Holds);
+    }
+
+    [Fact]
+    public async Task A_pointer_left_beside_the_edge_it_came_in_through_can_be_pushed_back_after_a_moment()
+    {
+        var backend = new ScriptedBackend();
+        var rig = await CreateRigAsync((core, context) =>
+        {
+            backend.Core = core;
+            backend.Context = context;
+            return backend;
+        }, returnInset: 0);
+        var core = rig.Capture.Core;
+
+        // Over to the PC on the right: it arrives just inside that PC's left edge. (The timings below are
+        // measured from just before each crossing; a slow test machine may already be past the moment.)
+        var crossed = Stopwatch.StartNew();
+        Assert.True(core.Moved(new ScreenPoint(1200, 400), new ScreenPoint(1279, 400), 6, 0, injected: false));
+        await rig.Next<ActivateMessage>();
+
+        // Down along that edge (a scroll bar, say), never moving away from it, then pushing back left:
+        // held for a moment, so a wobble doesn't bounce it back, then it goes through.
+        core.RelativeMove(0, 200);
+        await Task.Delay(150);
+        core.RelativeMove(-5, 0);
+        if (crossed.ElapsedMilliseconds < 350)
+        {
+            Assert.Equal(CaptureMode.Held, core.Mode);
+        }
+
+        await Task.Delay(TimeSpan.FromMilliseconds(Math.Max(0, 450 - crossed.ElapsedMilliseconds)));
+        crossed.Restart();
+        core.RelativeMove(-5, 0);
+        Assert.Equal(CaptureMode.Free, core.Mode);
+        await rig.Next<DeactivateMessage>();
+
+        // The same on this PC: back just inside its right edge, then pushing right again without moving away.
+        var back = backend.PutBack!.Value;
+        await Task.Delay(150);
+        var wentAtOnce = core.Moved(back, back with { X = 1279 }, 3, 0, injected: false);
+        if (crossed.ElapsedMilliseconds < 350)
+        {
+            Assert.False(wentAtOnce);
+        }
+
+        await Task.Delay(TimeSpan.FromMilliseconds(Math.Max(0, 450 - crossed.ElapsedMilliseconds)));
+        Assert.True(wentAtOnce || core.Moved(back with { X = 1279 }, back with { X = 1279 }, 3, 0, injected: false));
         Assert.Equal(2, backend.Holds);
     }
 
