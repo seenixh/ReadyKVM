@@ -142,7 +142,8 @@ public partial class App : Application
 
         bridge.Engine = _host.Engine;
 
-        // While this PC is locked, input from other PCs goes to the lock-screen helper (installed as a service).
+        // Input from other PCs goes through the input helper (installed as a service) when it's there, so it also
+        // reaches the lock screen, UAC prompts and windows running as administrator.
         _lockScreen = new ReadyKvm.Windows.LockScreen.LockScreenInputClient(
             ReadyKvm.Windows.LockScreen.LockScreenProtocol.PipeName(ReadyKvm.Windows.LockScreen.SessionInfo.CurrentSessionId));
         _platform.Injector.Redirect = _lockScreen.TrySend;
@@ -342,12 +343,12 @@ public partial class App : Application
             _host?.Engine.ReturnHome();
         }
 
-        // Other PCs can keep using this one while it's locked, through the lock-screen helper.
-        if (_lockScreen is not null && e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.SessionUnlock)
+        // Other PCs can keep using this one while it's locked, through the input helper.
+        if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.SessionUnlock)
         {
             var locked = e.Reason == SessionSwitchReason.SessionLock;
-            _lockScreen.Enabled = locked;
-            Log.Info(locked ? "This PC is locked: input from other PCs goes to the lock screen" : "This PC is unlocked");
+            var helper = _lockScreen?.IsConnected == true ? "through the input helper" : "but the input helper isn't connected";
+            Log.Info(locked ? $"This PC is locked: input from other PCs goes to the lock screen, {helper}" : "This PC is unlocked");
         }
     }
 }

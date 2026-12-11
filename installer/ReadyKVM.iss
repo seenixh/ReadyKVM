@@ -68,8 +68,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#FirewallRule}"""; Flags: runhidden waituntilterminated; StatusMsg: "Configuring Windows Firewall..."; Tasks: firewall
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""{#FirewallRule}"" description=""Lets your other PCs connect to Ready KVM (keyboard and mouse sharing)."" dir=in action=allow program=""{app}\{#AppExe}"" enable=yes profile=private"; Flags: runhidden waituntilterminated; Tasks: firewall and not firewall\public
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""{#FirewallRule}"" description=""Lets your other PCs connect to Ready KVM (keyboard and mouse sharing)."" dir=in action=allow program=""{app}\{#AppExe}"" enable=yes profile=private,public"; Flags: runhidden waituntilterminated; Tasks: firewall\public
-; Lock screen helper (a service): on unless it was turned off in Ready KVM's settings, which an update keeps.
-Filename: "{app}\{#AppExe}"; Parameters: "--install-service"; Flags: runhidden waituntilterminated; StatusMsg: "Setting up lock screen control..."; Check: InstallLockScreenHelper
+; Input helper (a service, for the lock screen, UAC prompts and admin windows): on unless it was turned off in Ready KVM's settings, which an update keeps.
+Filename: "{app}\{#AppExe}"; Parameters: "--install-service"; Flags: runhidden waituntilterminated; StatusMsg: "Setting up the input helper..."; Check: InstallLockScreenHelper
 ; Start the app as the signed-in user (not elevated like the installer).
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 ; An update from inside Ready KVM runs this quietly with /relaunch=yes: start it again, since it was closed for the update.
@@ -86,7 +86,7 @@ var
 
 function InitializeSetup: Boolean;
 begin
-  // Already installed (the uninstall key is AppId's) but without the lock screen helper: it was turned off in
+  // Already installed (the uninstall key is AppId's) but without the input helper: it was turned off in
   // Ready KVM's settings, or left out by an older installer that asked. Keep it that way.
   LockScreenHelperOff :=
     RegKeyExists(HKLM64, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{E1291AFD-51B4-4A23-9253-CD56A0DB669F}_is1') and
@@ -105,7 +105,7 @@ begin
   Result := WizardSilent and (CompareText(ExpandConstant('{param:relaunch|no}'), 'yes') = 0);
 end;
 
-// The lock-screen service runs ReadyKVM.exe, so stop it before the files are replaced during an upgrade.
+// The input helper service runs ReadyKVM.exe, and so does the helper it starts. Stopping the service stops both, so stop it before the files are replaced during an upgrade.
 // ("net stop" waits until it has stopped; if the service isn't installed this simply fails, which is fine.)
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var

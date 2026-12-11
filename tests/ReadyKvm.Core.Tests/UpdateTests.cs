@@ -47,11 +47,11 @@ public class UpdateTests
     }
 
     [Fact]
-    public void The_installer_adds_the_lock_screen_helper_without_asking_unless_it_was_turned_off()
+    public void The_installer_adds_the_input_helper_without_asking_unless_it_was_turned_off()
     {
         var script = File.ReadAllText(Path.Combine(RepositoryRoot(), "installer", "ReadyKVM.iss"));
         Assert.DoesNotContain("Name: \"lockscreen\"", script); // no question in the installer
-        Assert.Contains("Parameters: \"--install-service\"; Flags: runhidden waituntilterminated; StatusMsg: \"Setting up lock screen control...\"; Check: InstallLockScreenHelper", script);
+        Assert.Contains("Parameters: \"--install-service\"; Flags: runhidden waituntilterminated; StatusMsg: \"Setting up the input helper...\"; Check: InstallLockScreenHelper", script);
 
         // Only the uninstaller removes it: an update leaves a helper turned off in Settings off.
         var run = script[script.IndexOf("[Run]", StringComparison.Ordinal)..script.IndexOf("[UninstallRun]", StringComparison.Ordinal)];

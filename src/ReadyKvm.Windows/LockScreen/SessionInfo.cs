@@ -44,6 +44,9 @@ public static class SessionInfo
         }
     }
 
+    /// <summary>True when someone is signed in to the session, locked or not.</summary>
+    public static bool IsSignedIn(int sessionId) => !string.IsNullOrEmpty(QueryString(sessionId, WTSUserName));
+
     /// <summary>The account signed in to a session (null if nobody is, or it can't be resolved).</summary>
     public static SecurityIdentifier? UserSid(int sessionId)
     {

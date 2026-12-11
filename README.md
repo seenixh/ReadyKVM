@@ -46,7 +46,7 @@ Drag the PCs into the places they sit on your desk.
 | Disconnect | *Disconnect* on *Devices* (in a PC's ⋯ menu on Windows) keeps both PCs apart, even after a restart, until either one clicks *Reconnect*. They stay paired. |
 | Auto-disable | Each rule triggers *while running* or *while focused*. While paused, Ready KVM removes its input hooks on that PC, which helps with anti-cheat, and the other PCs skip it. |
 | Updates | Twice a day, and from *Settings → Check for updates*, Ready KVM asks GitHub for the latest release. Nothing about you or your PCs is sent. When a newer version exists, *Download and install* fetches the installer from this repository's releases, checks its SHA-256 against the one GitHub publishes, and runs it quietly: Windows asks for permission, the installer shows only its progress and keeps the choices made at the last install, and Ready KVM closes and starts again. |
-| Lock screen | When a PC is locked, your other PCs can still move to it and type on its lock screen, for example to enter your PIN. This needs the small *Ready KVM lock screen helper* service, which the installer adds. *Settings* turns it off and on. |
+| Lock screen and admin windows | When a PC is locked, your other PCs can still move to it and type on its lock screen, for example to enter your PIN. They can also use its UAC prompts (*Do you want to allow this app to make changes to your device?*) and windows running as administrator, such as an admin terminal. This needs the small *Ready KVM input helper* service, which the installer adds. *Settings* turns it off and on. |
 | Other | Notification-area icon, start with Windows, notifications, light/dark theme, and blocking specific PCs. |
 
 ## Linux
@@ -202,8 +202,9 @@ The installer:
   you don't get firewall prompts;
 - can make Ready KVM **start when you sign in**. This is the same setting as *Start with Windows* inside
   the app;
-- installs the **lock screen helper** service, so your other PCs can use this PC's lock screen. Turn it off
-  (or on again) under *Settings* in Ready KVM; Windows asks for permission, and updates keep your choice;
+- installs the **input helper** service, so your other PCs can use this PC's lock screen, UAC prompts and
+  windows running as administrator. Turn it off (or on again) under *Settings* in Ready KVM; Windows asks for
+  permission, and updates keep your choice;
 - closes a running copy during upgrades, and keeps your settings, pairings and approvals;
 - removes the firewall rule and the startup entry when you uninstall. Your settings in
   `%LOCALAPPDATA%\Ready KVM` are kept.
@@ -287,7 +288,7 @@ src/ReadyKvm.Core      everything shared by Windows and Linux (plain .NET, no OS
   Trust/                trusted-network rules
   ReadyKvmHost.cs          wires everything together
 src/ReadyKvm.Windows   Windows platform: low-level hooks (WH_MOUSE_LL / WH_KEYBOARD_LL), SendInput,
-                       monitors, DPAPI, network profiles (Network List Manager), lock screen helper
+                       monitors, DPAPI, network profiles (Network List Manager), input helper
 src/ReadyKvm.App       WPF app: Fluent UI, tray icon, clipboard access, overlay windows
 src/ReadyKvm.Linux     the readykvm command: uinput virtual devices, key mapping, XRandR monitors, Wayland clipboard,
                        this PC's own mouse and keyboard (Input/Capture: Wayland edge strips, GNOME's input
@@ -334,19 +335,21 @@ the pre-shared secret as salt, and are confirmed by both sides. All traffic is A
 
 Discovery broadcasts carry no secrets.
 
-**Lock screen.** Windows shows the lock screen on a separate *secure desktop*, and ordinary programs can't
-send input there. The installer therefore adds a Windows service, *Ready KVM lock screen helper*, which runs
-as SYSTEM. *Settings* removes it again (and adds it back), but only from a copy of Ready KVM in a folder that
-needs administrator rights to change, such as Program Files, since the service runs that program file.
+**Lock screen, UAC prompts and admin windows.** Windows turns away input from ordinary programs in three
+places: the lock screen and UAC prompts, which it shows on a separate *secure desktop*, and windows running as
+administrator. The installer therefore adds a Windows service, *Ready KVM input helper*, which runs as SYSTEM.
+*Settings* removes it again (and adds it back), but only from a copy of Ready KVM in a folder that needs
+administrator rights to change, such as Program Files, since the service runs that program file.
 
-- **Only while locked.** When your session locks, the service starts `ReadyKVM.exe --secure-agent` on the lock
-  screen, and stops it when you unlock. While the PC is unlocked, the service does nothing.
-- **How input reaches it.** While the PC is locked, Ready KVM passes input from your other PCs to the helper
-  over a local pipe (`LockScreen/`), and the helper sends it to the lock screen.
+- **While you're signed in.** The service starts `ReadyKVM.exe --secure-agent` in your session when you sign
+  in, and stops it when you sign out.
+- **How input reaches it.** Ready KVM passes input from your other PCs to the helper over a local pipe
+  (`LockScreen/`), and the helper sends it to whichever desktop is showing: yours, the lock screen or a UAC
+  prompt. Without the helper, Ready KVM sends input itself, and those three places don't receive it.
+- **What this allows.** Anyone using a PC you paired or approved can use this PC as if sitting at it,
+  including answering its UAC prompts. Turn the helper off in *Settings* on PCs where you don't want that.
 - **Safeguards:**
-  - The helper only replays input while Windows reports the session as locked, so it can never act on UAC
-    prompts or an unlocked desktop. It exits when the session unlocks.
-  - It only accepts a connection from the same `ReadyKVM.exe` file, running in the same session.
+  - The helper only accepts a connection from the same `ReadyKVM.exe` file, running in the same session.
   - Its pipe is owned by SYSTEM, and only the signed-in user may connect.
   - Ready KVM checks that the pipe is owned by SYSTEM before sending anything. Another program can't pose
     as the helper to capture a PIN typed from another PC.
@@ -363,15 +366,14 @@ needs administrator rights to change, such as Program Files, since the service r
   GNOME's input capture (0.8.0) against a pretend portal and EI server, and from an Ubuntu 26.04 virtual
   machine to a Steam Deck. See
   [Linux](#linux) for what it can't do yet.
-- With the installer's lock screen helper, a locked PC's lock screen can be used from your other PCs. These
-  still can't be operated remotely:
-  - UAC (administrator permission) prompts, which are left out on purpose;
+- With the installer's input helper, a PC's lock screen, UAC prompts and windows running as administrator
+  can be used from your other PCs. These still can't be operated remotely:
   - `Ctrl+Alt+Del`, which Windows reserves. Most Windows 10/11 lock screens don't require it;
   - the sign-in screen after a restart, before anyone has signed in. Ready KVM starts when you sign in.
 
   Locking the PC whose mouse you're using brings the pointer home.
-- A normal (non-admin) app can't control windows running as administrator. Run Ready KVM as administrator
-  on the PCs where you need that.
+- Without the input helper (a copy outside Program Files, or the helper turned off in *Settings*), other PCs
+  can't use this PC's lock screen, UAC prompts or windows running as administrator.
 - Discovery uses IPv4 broadcast on the local subnet. For other subnets or VPNs, connect by name or IP
   on the *Devices* page.
 - Not compatible with Mouse Without Borders. Ready KVM uses its own protocol and ports.

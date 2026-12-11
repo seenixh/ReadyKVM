@@ -11,19 +11,22 @@ using ReadyKvm.Core.Protocol;
 namespace ReadyKvm.Windows.LockScreen;
 
 /// <summary>
-/// The lock-screen helper ("ReadyKVM.exe --secure-agent"). The Ready KVM service starts it as SYSTEM in the
-/// locked user's session, on the secure desktop where the lock screen lives, because only a program there may
-/// send input to it.
+/// The input helper ("ReadyKVM.exe --secure-agent"). The Ready KVM service starts it as SYSTEM in the session of
+/// whoever is signed in. Input from other PCs goes through it, because only a program like it may send input to
+/// the lock screen, to UAC prompts (both on Windows' secure desktop) and to windows running as administrator.
+/// Programs running as the user are turned away from all three.
 /// <para>Safety rules:</para>
 /// <list type="bullet">
-/// <item>It only replays input while the session is locked, so it can never act on UAC prompts or an
-/// unlocked desktop. It exits once the session is unlocked.</item>
 /// <item>It only accepts input from Ready KVM itself: the same program file, running in the same session.</item>
 /// <item>Its pipe is owned by SYSTEM and only the signed-in user may connect.</item>
+/// <item>It runs only while the service is installed (the switch in Settings), and exits when the user signs out.</item>
 /// </list>
 /// </summary>
 public static class LockScreenAgent
 {
+    /// <summary>How often to check which desktop receives input (the UAC prompt's secure desktop comes and goes).</summary>
+    private const long DesktopCheckMs = 200;
+
     public static int Run()
     {
         var logFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Ready KVM", "logs");
@@ -31,30 +34,29 @@ public static class LockScreenAgent
 
         var session = SessionInfo.CurrentSessionId;
         var exe = Environment.ProcessPath ?? string.Empty;
-        Log.Info($"Lock screen helper started in session {session}");
+        Log.Info($"Input helper started in session {session}");
 
-        // Leave as soon as the session is unlocked (the service also stops it then).
+        // Leave once nobody is signed in to the session any more (the service also stops it then).
         var watchdog = new Thread(() =>
         {
             while (true)
             {
                 Thread.Sleep(2000);
-                if (SessionInfo.IsLocked(session) == false)
+                if (!SessionInfo.IsSignedIn(session))
                 {
-                    Log.Info("Lock screen helper: session unlocked, exiting");
+                    Log.Info("Input helper: signed out, exiting");
                     Log.Flush(TimeSpan.FromSeconds(1));
                     Environment.Exit(0);
                 }
             }
-        }) { IsBackground = true, Name = "Unlock watchdog" };
+        }) { IsBackground = true, Name = "Sign-out watchdog" };
         watchdog.Start();
 
         var server = new LockScreenPipeServer(
             LockScreenProtocol.PipeName(session),
             () => BuildSecurity(session),
             client => IsReadyKvmClient(client, exe, session),
-            new SecureDesktopInput(new InputInjector()),
-            () => SessionInfo.IsLocked(session) == true);
+            new SecureDesktopInput(new InputInjector()));
 
         // A fresh thread with no windows, so it can attach to whichever desktop currently receives input.
         var exitCode = 0;
@@ -66,10 +68,10 @@ public static class LockScreenAgent
             }
             catch (Exception ex)
             {
-                Log.Error("Lock screen helper stopped", ex);
+                Log.Error("Input helper stopped", ex);
                 exitCode = 1;
             }
-        }) { Name = "Lock screen input" };
+        }) { Name = "Input helper" };
         worker.Start();
         worker.Join();
         Log.Flush(TimeSpan.FromSeconds(1));
@@ -120,7 +122,10 @@ public static class LockScreenAgent
         }
     }
 
-    /// <summary>Sends input on whichever desktop is receiving input (the lock screen while locked).</summary>
+    /// <summary>
+    /// Sends input on whichever desktop is receiving input: the user's desktop, or the secure desktop while the
+    /// lock screen or a UAC prompt shows.
+    /// </summary>
     private sealed class SecureDesktopInput(InputInjector injector) : ILockScreenInputTarget
     {
         private IntPtr _desktop;
@@ -153,7 +158,7 @@ public static class LockScreenAgent
         private void Attach()
         {
             var now = Environment.TickCount64;
-            if (_desktop != IntPtr.Zero && now - _attachedAt < 1000)
+            if (_desktop != IntPtr.Zero && now - _attachedAt < DesktopCheckMs)
             {
                 return;
             }

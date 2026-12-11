@@ -81,7 +81,7 @@ public sealed class SettingsViewModel : ObservableObject
     }
 
     /// <summary>
-    /// The lock screen helper (a Windows service) is installed and running. Turning it on or off asks Windows for
+    /// The input helper (a Windows service) is installed and running. Turning it on or off asks Windows for
     /// permission; meanwhile the switch shows what was asked for.
     /// </summary>
     public bool LockScreenOn
@@ -115,12 +115,12 @@ public sealed class SettingsViewModel : ObservableObject
 
             if (ServiceSetup.IsRunning())
             {
-                return "While this PC is locked, your other PCs can still move the pointer and type on its lock screen, for example to enter your PIN.";
+                return "Your other PCs can use this PC's lock screen (for example to enter your PIN), UAC prompts and windows running as administrator.";
             }
 
             return ServiceSetup.CanInstallFromHere()
-                ? "Off. Turn it on so your other PCs can move the pointer and type on this PC's lock screen while it's locked. Windows asks for permission, since it adds a small Windows service."
-                : "This copy of Ready KVM isn't in a protected folder such as Program Files, so it can't add the lock screen helper. Install Ready KVM with its installer to use this.";
+                ? "Off. Turn it on so your other PCs can use this PC's lock screen, UAC prompts and windows running as administrator. Windows asks for permission, since it adds a small Windows service."
+                : "This copy of Ready KVM isn't in a protected folder such as Program Files, so it can't add the input helper. Install Ready KVM with its installer to use this.";
         }
     }
 
@@ -134,12 +134,12 @@ public sealed class SettingsViewModel : ObservableObject
             var code = await ServiceSetup.ChangeAsync(on);
             if (code == 0)
             {
-                Log.Info(on ? "Lock screen helper turned on" : "Lock screen helper turned off");
+                Log.Info(on ? "Input helper turned on" : "Input helper turned off");
             }
             else
             {
-                Log.Warn($"Turning the lock screen helper {(on ? "on" : "off")} failed with code {code}");
-                _lockScreenProblem = $"Windows couldn't {(on ? "add" : "remove")} the lock screen helper (error {code}).";
+                Log.Warn($"Turning the input helper {(on ? "on" : "off")} failed with code {code}");
+                _lockScreenProblem = $"Windows couldn't {(on ? "add" : "remove")} the input helper (error {code}).";
             }
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
@@ -148,8 +148,8 @@ public sealed class SettingsViewModel : ObservableObject
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
         {
-            Log.Warn($"Turning the lock screen helper {(on ? "on" : "off")} failed: {ex.Message}");
-            _lockScreenProblem = $"Windows couldn't {(on ? "add" : "remove")} the lock screen helper ({ex.Message}).";
+            Log.Warn($"Turning the input helper {(on ? "on" : "off")} failed: {ex.Message}");
+            _lockScreenProblem = $"Windows couldn't {(on ? "add" : "remove")} the input helper ({ex.Message}).";
         }
         finally
         {

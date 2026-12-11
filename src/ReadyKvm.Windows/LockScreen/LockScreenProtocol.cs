@@ -4,12 +4,18 @@ using ReadyKvm.Core.Protocol;
 namespace ReadyKvm.Windows.LockScreen;
 
 /// <summary>
-/// Messages from the Ready KVM app (running as the signed-in user) to the lock-screen helper (running as
-/// SYSTEM on the secure desktop) while the PC is locked. Each message is a fixed 9-byte frame.
+/// Messages from the Ready KVM app (running as the signed-in user) to the input helper (running as SYSTEM in
+/// the same session), carrying input from other PCs. Each message is a fixed 9-byte frame.
 /// </summary>
 public static class LockScreenProtocol
 {
     public const int FrameSize = 9;
+
+    /// <summary>
+    /// The one byte the helper sends once it has checked that the program connecting is Ready KVM. A program it
+    /// turns away gets the pipe closed instead.
+    /// </summary>
+    public const byte Accepted = 0xA5;
 
     public enum Command : byte
     {

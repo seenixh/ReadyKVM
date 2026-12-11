@@ -4,8 +4,8 @@ using ReadyKvm.Core.Diagnostics;
 namespace ReadyKvm.Windows.LockScreen;
 
 /// <summary>
-/// The lock-screen helper's end of the channel: accepts one verified client at a time and replays its input
-/// frames onto <see cref="ILockScreenInputTarget"/>, but only while <c>allowInput</c> says so (the PC is locked).
+/// The input helper's end of the channel: accepts one verified client at a time and replays its input frames
+/// onto <see cref="ILockScreenInputTarget"/>.
 /// </summary>
 public sealed class LockScreenPipeServer
 {
@@ -13,20 +13,17 @@ public sealed class LockScreenPipeServer
     private readonly Func<PipeSecurity?> _security;
     private readonly Func<NamedPipeServerStream, bool> _verifyClient;
     private readonly ILockScreenInputTarget _target;
-    private readonly Func<bool> _allowInput;
 
     public LockScreenPipeServer(
         string pipeName,
         Func<PipeSecurity?> security,
         Func<NamedPipeServerStream, bool> verifyClient,
-        ILockScreenInputTarget target,
-        Func<bool> allowInput)
+        ILockScreenInputTarget target)
     {
         _pipeName = pipeName;
         _security = security;
         _verifyClient = verifyClient;
         _target = target;
-        _allowInput = allowInput;
     }
 
     /// <summary>Serves clients until cancelled. Throws if the pipe name is already taken by someone else.</summary>
@@ -52,19 +49,17 @@ public sealed class LockScreenPipeServer
 
             if (!_verifyClient(server))
             {
-                Log.Warn("Lock screen helper: refused a connection from a program that isn't Ready KVM");
+                Log.Warn("Input helper: refused a connection from a program that isn't Ready KVM");
                 continue;
             }
 
-            Log.Info("Lock screen helper: Ready KVM connected");
+            Log.Info("Input helper: Ready KVM connected");
             try
             {
+                server.WriteByte(LockScreenProtocol.Accepted);
                 while (!ct.IsCancellationRequested && server.ReadAtLeast(frame, frame.Length, throwOnEndOfStream: false) == frame.Length)
                 {
-                    if (_allowInput())
-                    {
-                        LockScreenProtocol.Apply(frame, _target);
-                    }
+                    LockScreenProtocol.Apply(frame, _target);
                 }
             }
             catch (IOException)

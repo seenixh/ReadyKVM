@@ -7,8 +7,9 @@ using ReadyKvm.Core.Diagnostics;
 namespace ReadyKvm.Windows.LockScreen;
 
 /// <summary>
-/// The Ready KVM app's end of the lock-screen channel. While the PC is locked (<see cref="Enabled"/>), input from
-/// other PCs is sent to the lock-screen helper instead of SendInput, which Windows blocks on the lock screen.
+/// The Ready KVM app's end of the input helper's channel. When the helper is there (the service is installed),
+/// input from other PCs is sent to it instead of SendInput: Windows turns SendInput away from the lock screen,
+/// UAC prompts and windows running as administrator, but not the helper. Without the helper, SendInput is used.
 /// <para>
 /// Before sending anything it checks that the pipe belongs to the SYSTEM account. Another program running as
 /// the user can't create a SYSTEM-owned pipe, so it can't pose as the helper to capture a PIN typed remotely.
@@ -16,12 +17,19 @@ namespace ReadyKvm.Windows.LockScreen;
 /// </summary>
 public sealed class LockScreenInputClient : IDisposable
 {
+    /// <summary>How long to wait between attempts to reach the helper while it isn't there.</summary>
+    private const long RetryMs = 500;
+
+    /// <summary>How long the helper has to say it accepts this program.</summary>
+    private const int AcceptTimeoutMs = 1000;
+
     private readonly string _pipeName;
     private readonly Func<SafePipeHandle, bool> _verifyServer;
     private readonly object _gate = new();
     private NamedPipeClientStream? _pipe;
     private long _nextAttemptTicks;
-    private volatile bool _enabled;
+    private bool _connecting;
+    private bool _disposed;
 
     public LockScreenInputClient(string pipeName, Func<SafePipeHandle, bool>? verifyServer = null)
     {
@@ -29,46 +37,40 @@ public sealed class LockScreenInputClient : IDisposable
         _verifyServer = verifyServer ?? IsOwnedBySystem;
     }
 
-    /// <summary>Set while this PC is locked.</summary>
-    public bool Enabled
+    /// <summary>True while connected to the helper.</summary>
+    public bool IsConnected
     {
-        get => _enabled;
-        set
+        get
         {
-            _enabled = value;
             lock (_gate)
             {
-                _nextAttemptTicks = 0;
-                if (!value)
-                {
-                    ClosePipe();
-                }
+                return _pipe is { IsConnected: true };
             }
         }
     }
 
-    /// <summary>Sends one frame to the helper. Returns false if it isn't available (the caller then uses SendInput).</summary>
+    /// <summary>
+    /// Sends one frame to the helper. Returns false if it isn't connected (the caller then uses SendInput); a
+    /// connection is then attempted in the background, so input is never held up waiting for one.
+    /// </summary>
     public bool TrySend(byte[] frame)
     {
-        if (!_enabled)
-        {
-            return false;
-        }
-
         lock (_gate)
         {
-            if (_pipe is not { IsConnected: true } && !TryConnect())
+            if (_pipe is not { IsConnected: true })
             {
+                ConnectInBackgroundLocked();
                 return false;
             }
 
             try
             {
-                _pipe!.Write(frame);
+                _pipe.Write(frame);
                 return true;
             }
             catch (IOException)
             {
+                Log.Info("Input helper: connection lost");
                 ClosePipe();
                 return false;
             }
@@ -79,6 +81,7 @@ public sealed class LockScreenInputClient : IDisposable
     {
         lock (_gate)
         {
+            _disposed = true;
             ClosePipe();
         }
     }
@@ -112,40 +115,96 @@ public sealed class LockScreenInputClient : IDisposable
         }
     }
 
-    private bool TryConnect()
+    /// <summary>Starts one connection attempt off the input path, unless one is under way or was made just now.</summary>
+    private void ConnectInBackgroundLocked()
     {
-        // While the helper isn't there (it starts a moment after locking), don't retry on every mouse move.
         var now = Environment.TickCount64;
-        if (now < _nextAttemptTicks)
+        if (_connecting || _disposed || now < _nextAttemptTicks)
         {
-            return false;
+            return;
         }
 
-        _nextAttemptTicks = now + 500;
-        ClosePipe();
-        var pipe = new NamedPipeClientStream(".", _pipeName, PipeDirection.InOut, PipeOptions.None);
+        _connecting = true;
+        _nextAttemptTicks = now + RetryMs;
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            var pipe = Connect();
+            lock (_gate)
+            {
+                _connecting = false;
+                if (pipe is null)
+                {
+                    return;
+                }
+
+                if (_disposed)
+                {
+                    pipe.Dispose();
+                    return;
+                }
+
+                ClosePipe();
+                _pipe = pipe;
+            }
+
+            Log.Info("Input helper: connected");
+        });
+    }
+
+    private NamedPipeClientStream? Connect()
+    {
+        // Asynchronous, so waiting for the helper's answer can time out.
+        var pipe = new NamedPipeClientStream(".", _pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
         try
         {
-            pipe.Connect(100);
+            pipe.Connect(200);
         }
         catch (Exception ex) when (ex is TimeoutException or IOException or UnauthorizedAccessException)
         {
             pipe.Dispose();
-            return false;
+            return null;
         }
 
         if (!_verifyServer(pipe.SafePipeHandle))
         {
             var owner = OwnerOf(pipe.SafePipeHandle)?.Value ?? "unknown";
-            Log.Warn($"Lock screen: the pipe isn't owned by the Ready KVM service (owner {owner}); not sending input to it");
-            pipe.Dispose();
-            _nextAttemptTicks = now + 10_000;
-            return false;
+            Log.Warn($"Input helper: the pipe isn't owned by the Ready KVM service (owner {owner}); not sending input to it");
+            return GiveUp(pipe, 10_000);
         }
 
-        _pipe = pipe;
-        Log.Info("Lock screen: connected to the lock screen helper");
-        return true;
+        // The helper only takes input from the installed copy of Ready KVM; any other copy is turned away.
+        var reply = new byte[1];
+        int read;
+        using (var wait = new CancellationTokenSource(AcceptTimeoutMs))
+        {
+            try
+            {
+                read = pipe.ReadAsync(reply, wait.Token).AsTask().GetAwaiter().GetResult();
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or IOException)
+            {
+                read = 0;
+            }
+        }
+
+        if (read != 1 || reply[0] != LockScreenProtocol.Accepted)
+        {
+            Log.Warn("Input helper: it didn't accept this copy of Ready KVM (it only takes input from the installed copy); sending input the ordinary way");
+            return GiveUp(pipe, 30_000);
+        }
+
+        return pipe;
+    }
+
+    private NamedPipeClientStream? GiveUp(NamedPipeClientStream pipe, long retryMs)
+    {
+        pipe.Dispose();
+        lock (_gate)
+        {
+            _nextAttemptTicks = Environment.TickCount64 + retryMs;
+        }
+
+        return null;
     }
 
     private void ClosePipe()

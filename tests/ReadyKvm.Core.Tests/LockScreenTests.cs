@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.IO.Pipes;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -49,12 +50,15 @@ public class LockScreenTests
     }
 
     [Fact]
-    public async Task Input_reaches_the_helper_while_locked()
+    public async Task Input_reaches_the_helper_once_connected()
     {
-        var (recorder, client, stop) = StartPair(allowInput: () => true, verifyClient: true);
+        var (recorder, client, stop) = StartPair(verifyClient: true);
         try
         {
-            client.Enabled = true;
+            // The first frame finds no connection yet: it's left to SendInput while one is made in the background.
+            Assert.False(client.TrySend(LockScreenProtocol.MoveTo(1, 1)));
+            await WaitUntil(() => client.IsConnected);
+
             Assert.True(client.TrySend(LockScreenProtocol.MoveTo(10, 20)));
             Assert.True(client.TrySend(LockScreenProtocol.Key(0x41, 0x1E, false, false)));
             Assert.True(client.TrySend(LockScreenProtocol.Key(0x41, 0x1E, false, true)));
@@ -68,31 +72,18 @@ public class LockScreenTests
     }
 
     [Fact]
-    public async Task Helper_ignores_input_when_the_pc_is_not_locked()
-    {
-        var (recorder, client, stop) = StartPair(allowInput: () => false, verifyClient: true);
-        try
-        {
-            client.Enabled = true;
-            Assert.True(client.TrySend(LockScreenProtocol.MoveTo(1, 1)));
-            await Task.Delay(300);
-            Assert.Empty(recorder.Events);
-        }
-        finally
-        {
-            stop();
-        }
-    }
-
-    [Fact]
     public async Task Helper_ignores_programs_that_are_not_ready_kvm()
     {
-        var (recorder, client, stop) = StartPair(allowInput: () => true, verifyClient: false);
+        var (recorder, client, stop) = StartPair(verifyClient: false);
         try
         {
-            client.Enabled = true;
-            client.TrySend(LockScreenProtocol.MoveTo(1, 1));
-            await Task.Delay(300);
+            for (var i = 0; i < 10; i++)
+            {
+                Assert.False(client.TrySend(LockScreenProtocol.MoveTo(1, 1))); // turned away, so input goes the ordinary way
+                await Task.Delay(100);
+            }
+
+            Assert.False(client.IsConnected);
             Assert.Empty(recorder.Events);
         }
         finally
@@ -102,10 +93,20 @@ public class LockScreenTests
     }
 
     [Fact]
-    public void Nothing_is_sent_while_unlocked()
+    public async Task Without_the_helper_input_is_never_held_up()
     {
+        // No service installed: every frame goes straight back to SendInput, even while looking for the helper.
         using var client = new LockScreenInputClient(UniquePipe(), _ => true);
+        var clock = Stopwatch.StartNew();
+        for (var i = 0; i < 200; i++)
+        {
+            Assert.False(client.TrySend(LockScreenProtocol.MoveTo(i, i)));
+        }
+
+        Assert.True(clock.ElapsedMilliseconds < 100, $"took {clock.ElapsedMilliseconds} ms");
+        await Task.Delay(700); // a background attempt or two
         Assert.False(client.TrySend(LockScreenProtocol.MoveTo(1, 1)));
+        Assert.False(client.IsConnected);
     }
 
     [Fact]
@@ -117,13 +118,14 @@ public class LockScreenTests
         var recorder = new Recorder();
         using var cts = new CancellationTokenSource();
         var me = WindowsIdentity.GetCurrent().User!;
-        var server = new LockScreenPipeServer(pipe, () => UserOwnedPipe(me), _ => true, recorder, () => true);
+        var server = new LockScreenPipeServer(pipe, () => UserOwnedPipe(me), _ => true, recorder);
         var serverTask = Task.Run(() => server.Run(cts.Token));
 
         using var client = new LockScreenInputClient(pipe); // real check: owner must be SYSTEM or Administrators
-        client.Enabled = true;
         Assert.False(client.TrySend(LockScreenProtocol.Key(0x31, 0x02, false, false)));
-        await Task.Delay(300);
+        await Task.Delay(500);
+        Assert.False(client.TrySend(LockScreenProtocol.Key(0x31, 0x02, false, false)));
+        Assert.False(client.IsConnected);
         Assert.Empty(recorder.Events);
 
         cts.Cancel();
@@ -135,11 +137,11 @@ public class LockScreenTests
     {
         var pipe = UniquePipe();
         using var cts = new CancellationTokenSource();
-        var first = new LockScreenPipeServer(pipe, () => null, _ => true, new Recorder(), () => true);
+        var first = new LockScreenPipeServer(pipe, () => null, _ => true, new Recorder());
         var firstTask = Task.Run(() => first.Run(cts.Token));
         await Task.Delay(200);
 
-        var second = new LockScreenPipeServer(pipe, () => null, _ => true, new Recorder(), () => true);
+        var second = new LockScreenPipeServer(pipe, () => null, _ => true, new Recorder());
         Assert.ThrowsAny<Exception>(() => second.Run(cts.Token));
 
         cts.Cancel();
@@ -168,6 +170,7 @@ public class LockScreenTests
     {
         // Validates the native structure layout used to read the lock state.
         Assert.False(SessionInfo.IsLocked(SessionInfo.CurrentSessionId));
+        Assert.True(SessionInfo.IsSignedIn(SessionInfo.CurrentSessionId));
         Assert.Equal(WindowsIdentity.GetCurrent().User, SessionInfo.UserSid(SessionInfo.CurrentSessionId));
     }
 
@@ -181,12 +184,12 @@ public class LockScreenTests
         return security;
     }
 
-    private static (Recorder Recorder, LockScreenInputClient Client, Action Stop) StartPair(Func<bool> allowInput, bool verifyClient)
+    private static (Recorder Recorder, LockScreenInputClient Client, Action Stop) StartPair(bool verifyClient)
     {
         var pipe = UniquePipe();
         var recorder = new Recorder();
         var cts = new CancellationTokenSource();
-        var server = new LockScreenPipeServer(pipe, () => null, _ => verifyClient, recorder, allowInput);
+        var server = new LockScreenPipeServer(pipe, () => null, _ => verifyClient, recorder);
         var serverTask = Task.Run(() => server.Run(cts.Token));
         var client = new LockScreenInputClient(pipe, _ => true); // ownership check is covered separately
         return (recorder, client, () =>

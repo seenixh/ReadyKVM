@@ -7,15 +7,15 @@ using System.ServiceProcess;
 namespace ReadyKvm.App.Services;
 
 /// <summary>
-/// Registers or removes the lock-screen service. Used by the installer ("--install-service", on unless it was turned
+/// Registers or removes the input helper service. Used by the installer ("--install-service", on unless it was turned
 /// off) and by the switch in Settings.
 /// </summary>
 internal static class ServiceSetup
 {
     public const string ServiceName = "ReadyKVM";
-    private const string DisplayName = "Ready KVM lock screen helper";
+    private const string DisplayName = "Ready KVM input helper";
     private const string Description =
-        "Lets your other PCs use this PC's lock screen through Ready KVM. It only acts while this PC is locked.";
+        "Lets your other PCs use this PC's lock screen, UAC prompts and windows running as administrator through Ready KVM.";
 
     /// <summary>Creates or updates the service so it runs this program file, then starts it. Needs administrator rights.</summary>
     public static int Install()
