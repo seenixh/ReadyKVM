@@ -2,11 +2,10 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows.Input;
-using System.Windows.Threading;
 using ReadyKvm.App.Services;
 using ReadyKvm.Core;
 using ReadyKvm.Core.Diagnostics;
-using ReadyKvm.Core.Updates;
+using ReadyKvm.Windows.Updates;
 
 namespace ReadyKvm.App.ViewModels;
 
@@ -14,16 +13,14 @@ public sealed class SettingsViewModel : ObservableObject
 {
     private readonly ReadyKvmHost _host;
     private readonly string? _profile;
-    private readonly UpdateService _updates;
     private bool? _lockScreenChanging; // what the switch was turned to, while Windows sets it up
     private string? _lockScreenProblem;
 
-    public SettingsViewModel(ReadyKvmHost host, string? profile, UpdateService updates, Dispatcher dispatcher)
+    public SettingsViewModel(ReadyKvmHost host, string? profile, UpdatesModel updates)
     {
         _host = host;
         _profile = profile;
-        _updates = updates;
-        updates.Changed += () => dispatcher.BeginInvoke(RaiseAll);
+        Updates = updates;
 
         OpenLogsCommand = new RelayCommand(() =>
         {
@@ -33,11 +30,10 @@ public sealed class SettingsViewModel : ObservableObject
                 Process.Start(new ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = true });
             }
         });
-        CheckUpdatesCommand = new RelayCommand(async () => await _updates.CheckAsync(manual: true), () => !_updates.IsBusy);
-        InstallUpdateCommand = new RelayCommand(async () => await _updates.InstallAsync(), () => !_updates.IsBusy && _updates.Available is not null);
-        OpenReleaseCommand = new RelayCommand(() => UpdateService.OpenUrl(_updates.Available?.ReleaseUrl ?? AppLinks.ReleasesUrl));
-        OpenRepositoryCommand = new RelayCommand(() => UpdateService.OpenUrl(AppLinks.RepositoryUrl));
     }
+
+    /// <summary>The Updates and source code card.</summary>
+    public UpdatesModel Updates { get; }
 
     public bool StartWithWindows
     {
@@ -72,12 +68,6 @@ public sealed class SettingsViewModel : ObservableObject
     {
         get => _host.Settings.Current.BlockCornerSwitching;
         set => _host.Settings.Update(s => s.BlockCornerSwitching = value);
-    }
-
-    public bool CheckForUpdates
-    {
-        get => _host.Settings.Current.CheckForUpdates;
-        set => _host.Settings.Update(s => s.CheckForUpdates = value);
     }
 
     /// <summary>
@@ -168,25 +158,13 @@ public sealed class SettingsViewModel : ObservableObject
 
     public bool HasPortError => PortError is not null;
 
-    public string Version => $"Ready KVM {_updates.CurrentVersion}";
-
-    public string UpdateStatus => _updates.Status;
-
-    public bool UpdateAvailable => _updates.Available is not null;
-
-    public string UpdateTitle => _updates.Available is { } update ? $"Ready KVM {update.Version.ToString(3)} is available" : string.Empty;
-
-    public string RepositoryLabel => AppLinks.RepositoryUrl.Replace("https://", string.Empty);
+    public string Version => $"Ready KVM {Updates.CurrentVersionText}";
 
     public ICommand OpenLogsCommand { get; }
 
-    public ICommand CheckUpdatesCommand { get; }
-
-    public ICommand InstallUpdateCommand { get; }
-
-    public ICommand OpenReleaseCommand { get; }
-
-    public ICommand OpenRepositoryCommand { get; }
-
-    public void Refresh() => RaiseAll();
+    public void Refresh()
+    {
+        RaiseAll();
+        Updates.SettingsChanged(); // "Check for updates automatically" may have changed in settings.json
+    }
 }

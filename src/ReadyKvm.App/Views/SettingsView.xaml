@@ -1,7 +1,10 @@
 <UserControl x:Class="ReadyKvm.App.Views.SettingsView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:ReadyKvm.App.Views">
     <UserControl.Resources>
+        <views:HasTextToVisibility x:Key="HasText" />
+
         <Style x:Key="Key" TargetType="Border">
             <Setter Property="CornerRadius" Value="4" />
             <Setter Property="Padding" Value="7,2" />
@@ -10,237 +13,411 @@
             <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
             <Setter Property="Background" Value="{DynamicResource ControlFillColorDefaultBrush}" />
         </Style>
+
+        <!-- A card that is a section of the page -->
+        <Style x:Key="SectionCard" TargetType="Border" BasedOn="{StaticResource Card}">
+            <Setter Property="Padding" Value="20,16,20,18" />
+            <Setter Property="Margin" Value="0,0,0,12" />
+        </Style>
+
+        <!-- A setting in a card: icon | title and description | switch (the search finds it by all its words) -->
+        <Style x:Key="SettingLine" TargetType="Grid">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+
+        <Style x:Key="Divider" TargetType="Border">
+            <Setter Property="Height" Value="1" />
+            <Setter Property="Margin" Value="0,14" />
+            <Setter Property="Background" Value="{DynamicResource DividerStrokeColorDefaultBrush}" />
+        </Style>
+
+        <Style x:Key="SmallHeading" TargetType="TextBlock">
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="0,16,0,2" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+        </Style>
+
+        <!-- An icon before a button's text -->
+        <Style x:Key="ButtonGlyph" TargetType="TextBlock" BasedOn="{StaticResource Glyph}">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Margin" Value="0,0,8,0" />
+            <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+        </Style>
+
+        <!-- The list beside the cards -->
+        <Style x:Key="SideListBox" TargetType="ListBox">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBox">
+                        <ScrollViewer Focusable="False" Padding="0" VerticalScrollBarVisibility="Auto">
+                            <ItemsPresenter />
+                        </ScrollViewer>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="IndexItem" TargetType="ListBoxItem">
+            <EventSetter Event="PreviewMouseLeftButtonUp" Handler="IndexItem_Click" />
+            <Setter Property="ToolTip" Value="{Binding Tip}" />
+            <Setter Property="AutomationProperties.Name" Value="{Binding Title}" />
+            <Setter Property="Padding" Value="12,8" />
+            <Setter Property="Margin" Value="0,1" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Grid>
+                            <Border x:Name="Bd" CornerRadius="6" Background="Transparent" BorderThickness="1" BorderBrush="Transparent"
+                                    Padding="{TemplateBinding Padding}">
+                                <ContentPresenter />
+                            </Border>
+                            <Border x:Name="Pill" Width="3" Height="16" CornerRadius="1.5" HorizontalAlignment="Left"
+                                    Background="{DynamicResource AccentFillColorDefaultBrush}" Visibility="Collapsed" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                                <Setter TargetName="Pill" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource FocusStrokeColorOuterBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsPart}" Value="True">
+                    <Setter Property="Padding" Value="26,5,12,5" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsResult}" Value="True">
+                    <Setter Property="Padding" Value="12,6" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
     </UserControl.Resources>
 
-    <StackPanel>
-        <TextBlock Text="Settings" Style="{StaticResource PageTitle}" />
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition x:Name="IndexColumn" Width="196" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <TextBlock Grid.ColumnSpan="2" Text="Settings" Style="{StaticResource PageTitle}" />
 
-        <!-- ================= General ================= -->
-        <TextBlock Text="General" Style="{StaticResource SectionHeader}" />
-        <Border Style="{StaticResource Card}">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBlock Text="&#xE7E8;" Style="{StaticResource Glyph}" FontSize="18" Margin="2,0,18,0" />
-                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                    <TextBlock Text="Start with Windows" Style="{StaticResource CardTitle}" />
-                    <TextBlock Text="Ready KVM starts in the notification area when you sign in." Style="{StaticResource CardDescription}" />
-                </StackPanel>
-                <CheckBox Grid.Column="2" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding StartWithWindows}" />
+        <!-- Beside the cards: a search box, and the page's sections (or the settings the search found) to go to -->
+        <DockPanel x:Name="IndexPanel" Grid.Row="1" Margin="0,18,20,24">
+            <Grid DockPanel.Dock="Top" Margin="0,0,0,10">
+                <TextBox x:Name="SearchBox" Height="32" VerticalContentAlignment="Center" Padding="30,0,28,0"
+                         TextChanged="SearchBox_TextChanged" PreviewKeyDown="SearchBox_PreviewKeyDown"
+                         AutomationProperties.Name="Find a setting"
+                         ToolTip="Type a word or two to find a setting (Ctrl+F). Enter goes to the first one found, the arrow keys go through them, and Esc clears the search." />
+                <TextBlock Text="&#xE721;" Style="{StaticResource Glyph}" FontSize="14" Margin="10,0,0,0" HorizontalAlignment="Left"
+                           IsHitTestVisible="False" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                <TextBlock x:Name="SearchHint" Text="Find a setting" Margin="31,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"
+                           Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                <Button x:Name="ClearSearch" Style="{StaticResource IconButton}" HorizontalAlignment="Right" Width="26" Height="26" Margin="0,0,3,0"
+                        FontSize="10" Content="&#xE711;" Visibility="Collapsed" Click="ClearSearch_Click"
+                        ToolTip="Clear the search (Esc)" AutomationProperties.Name="Clear the search" />
             </Grid>
-        </Border>
-        <Border Style="{StaticResource Card}">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBlock Text="&#xE921;" Style="{StaticResource Glyph}" FontSize="18" Margin="2,0,18,0" />
-                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                    <TextBlock Text="Start minimized" Style="{StaticResource CardTitle}" />
-                    <TextBlock Text="Don't open this window when Ready KVM starts." Style="{StaticResource CardDescription}" />
-                </StackPanel>
-                <CheckBox Grid.Column="2" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding StartMinimized}" />
-            </Grid>
-        </Border>
-        <Border Style="{StaticResource Card}">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBlock Text="&#xEA8F;" Style="{StaticResource Glyph}" FontSize="18" Margin="2,0,18,0" />
-                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                    <TextBlock Text="Notifications" Style="{StaticResource CardTitle}" />
-                    <TextBlock Text="Tell me when sharing pauses or resumes and when files arrive." Style="{StaticResource CardDescription}" />
-                </StackPanel>
-                <CheckBox Grid.Column="2" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding ShowNotifications}" />
-            </Grid>
-        </Border>
-
-        <!-- ================= Pointer & keyboard ================= -->
-        <TextBlock Text="Pointer &amp; keyboard" Style="{StaticResource SectionHeader}" />
-        <Border Style="{StaticResource Card}">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBlock Text="&#xE962;" Style="{StaticResource Glyph}" FontSize="18" Margin="2,0,18,0" />
-                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                    <TextBlock Text="Don't switch PCs at screen corners" Style="{StaticResource CardTitle}" />
-                    <TextBlock Text="Keeps the pointer here when you aim for the Start button or a window's close button." Style="{StaticResource CardDescription}" />
-                </StackPanel>
-                <CheckBox Grid.Column="2" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding BlockCornerSwitching}" />
-            </Grid>
-        </Border>
-        <Border Style="{StaticResource Card}">
-            <StackPanel>
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Text="&#xE765;" Style="{StaticResource Glyph}" FontSize="18" Margin="2,0,18,0" />
-                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                        <TextBlock Text="Keyboard shortcuts" Style="{StaticResource CardTitle}" />
-                        <TextBlock Text="Work from whichever PC has the keyboard plugged in." Style="{StaticResource CardDescription}" />
-                    </StackPanel>
-                    <CheckBox Grid.Column="2" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding HotkeysEnabled}" />
-                </Grid>
-                <Grid Margin="38,14,0,0" IsEnabled="{Binding HotkeysEnabled}">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="230" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                        <Border Style="{StaticResource Key}"><TextBlock Text="Ctrl" FontSize="12" /></Border>
-                        <Border Style="{StaticResource Key}"><TextBlock Text="Alt" FontSize="12" /></Border>
-                        <Border Style="{StaticResource Key}"><TextBlock Text="Home" FontSize="12" /></Border>
-                    </StackPanel>
-                    <TextBlock Grid.Column="1" Text="Bring the pointer back to this PC" VerticalAlignment="Center" Margin="0,0,0,8"
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
-                        <Border Style="{StaticResource Key}"><TextBlock Text="Ctrl" FontSize="12" /></Border>
-                        <Border Style="{StaticResource Key}"><TextBlock Text="Alt" FontSize="12" /></Border>
-                        <Border Style="{StaticResource Key}"><TextBlock Text="F1 – F4" FontSize="12" /></Border>
-                    </StackPanel>
-                    <TextBlock Grid.Row="1" Grid.Column="1" Text="Jump to PC 1–4 (in layout order, left to right, top to bottom)" VerticalAlignment="Center"
-                               Margin="0,0,0,8" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                    <StackPanel Grid.Row="2" Orientation="Horizontal">
-                        <Border Style="{StaticResource Key}"><TextBlock Text="Ctrl" FontSize="12" /></Border>
-                        <Border Style="{StaticResource Key}"><TextBlock Text="Alt" FontSize="12" /></Border>
-                        <Border Style="{StaticResource Key}"><TextBlock Text="P" FontSize="12" /></Border>
-                    </StackPanel>
-                    <TextBlock Grid.Row="2" Grid.Column="1" Text="Pause or resume sharing on this PC" VerticalAlignment="Center"
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                </Grid>
-            </StackPanel>
-        </Border>
-
-        <Border Style="{StaticResource Card}">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBlock Text="&#xE72E;" Style="{StaticResource Glyph}" FontSize="18" Margin="2,0,18,0" />
-                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
-                    <TextBlock Text="Use this PC's lock screen and admin windows from other PCs" Style="{StaticResource CardTitle}" />
-                    <TextBlock Text="{Binding LockScreenStatus}" Style="{StaticResource CardDescription}" />
-                </StackPanel>
-                <CheckBox Grid.Column="2" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding LockScreenOn}"
-                          IsEnabled="{Binding CanChangeLockScreen}" />
-            </Grid>
-        </Border>
-
-        <!-- ================= Updates ================= -->
-        <TextBlock Text="Updates" Style="{StaticResource SectionHeader}" />
-        <Border Style="{StaticResource Card}">
-            <StackPanel>
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Text="&#xE895;" Style="{StaticResource Glyph}" FontSize="18" Margin="2,0,18,0" />
-                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
-                        <TextBlock Text="{Binding Version}" Style="{StaticResource CardTitle}" />
-                        <TextBlock Text="{Binding UpdateStatus}" Style="{StaticResource CardDescription}" />
-                    </StackPanel>
-                    <Button Grid.Column="2" Content="Check for updates" Command="{Binding CheckUpdatesCommand}" />
-                </Grid>
-                <Border Margin="38,12,0,0" Padding="14,12" CornerRadius="6" Background="{DynamicResource SubtleFillColorSecondaryBrush}"
-                        Visibility="{Binding UpdateAvailable, Converter={StaticResource BoolToVisibility}}">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
-                            <TextBlock Text="{Binding UpdateTitle}" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-                            <TextBlock FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                       Text="Downloads the installer from GitHub and installs it without questions: Windows asks for permission, then Ready KVM closes and starts again. Your settings, pairings and approvals are kept." />
+            <TextBlock x:Name="NoResults" DockPanel.Dock="Top" Style="{StaticResource Caption}" Margin="12,2,0,0" Visibility="Collapsed"
+                       Text="No setting has those words. Try fewer words, or others." />
+            <ListBox x:Name="Index" Style="{StaticResource SideListBox}" ItemContainerStyle="{StaticResource IndexItem}"
+                     SelectionChanged="Index_SelectionChanged" PreviewKeyDown="Index_PreviewKeyDown"
+                     AutomationProperties.Name="Settings sections">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel>
+                            <TextBlock x:Name="Title" Text="{Binding Title}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="40" />
+                            <TextBlock x:Name="Hint" Text="{Binding Hint}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis"
+                                       MaxHeight="33" Margin="0,1,0,0" />
                         </StackPanel>
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button Content="What's new" Command="{Binding OpenReleaseCommand}" />
-                            <Button Content="Download and install" Margin="8,0,0,0" Style="{DynamicResource AccentButtonStyle}"
-                                    Command="{Binding InstallUpdateCommand}" />
-                        </StackPanel>
-                    </Grid>
+                        <DataTemplate.Triggers>
+                            <DataTrigger Binding="{Binding Hint}" Value="{x:Null}">
+                                <Setter TargetName="Hint" Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsPart}" Value="True">
+                                <Setter TargetName="Title" Property="FontSize" Value="13" />
+                                <Setter TargetName="Title" Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </DataTrigger>
+                        </DataTemplate.Triggers>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </DockPanel>
+
+        <ScrollViewer x:Name="Scroller" Grid.Row="1" Grid.Column="1" Margin="0,18,0,0" VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled" ScrollChanged="Scroller_ScrollChanged" Focusable="False">
+            <StackPanel x:Name="Cards" MaxWidth="720" HorizontalAlignment="Left" Margin="0,0,16,28">
+
+                <!-- ================= General ================= -->
+                <Border Style="{StaticResource SectionCard}">
+                    <StackPanel>
+                        <TextBlock Text="General" Style="{StaticResource SectionTitle}" />
+                        <Grid Style="{StaticResource SettingLine}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="&#xE7E8;" Style="{StaticResource Glyph}" FontSize="18" Margin="0,0,16,0" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="Start with Windows" Style="{StaticResource CardTitle}" />
+                                <TextBlock Text="Ready KVM starts in the notification area when you sign in." Style="{StaticResource CardDescription}" />
+                            </StackPanel>
+                            <CheckBox Grid.Column="2" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding StartWithWindows}"
+                                      AutomationProperties.Name="Start with Windows" />
+                        </Grid>
+                        <Border Style="{StaticResource Divider}" />
+                        <Grid Style="{StaticResource SettingLine}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="&#xE921;" Style="{StaticResource Glyph}" FontSize="18" Margin="0,0,16,0" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="Start minimized" Style="{StaticResource CardTitle}" />
+                                <TextBlock Text="Don't open this window when Ready KVM starts." Style="{StaticResource CardDescription}" />
+                            </StackPanel>
+                            <CheckBox Grid.Column="2" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding StartMinimized}"
+                                      AutomationProperties.Name="Start minimized" />
+                        </Grid>
+                        <Border Style="{StaticResource Divider}" />
+                        <Grid Style="{StaticResource SettingLine}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="&#xEA8F;" Style="{StaticResource Glyph}" FontSize="18" Margin="0,0,16,0" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="Notifications" Style="{StaticResource CardTitle}" />
+                                <TextBlock Text="Tell me when sharing pauses or resumes and when files arrive." Style="{StaticResource CardDescription}" />
+                            </StackPanel>
+                            <CheckBox Grid.Column="2" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding ShowNotifications}"
+                                      AutomationProperties.Name="Notifications" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- ================= Pointer and keyboard ================= -->
+                <Border Style="{StaticResource SectionCard}">
+                    <StackPanel>
+                        <TextBlock Text="Pointer and keyboard" Style="{StaticResource SectionTitle}" />
+                        <Grid Style="{StaticResource SettingLine}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="&#xE962;" Style="{StaticResource Glyph}" FontSize="18" Margin="0,0,16,0" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="Don't switch PCs at screen corners" Style="{StaticResource CardTitle}" />
+                                <TextBlock Text="Keeps the pointer here when you aim for the Start button or a window's close button." Style="{StaticResource CardDescription}" />
+                            </StackPanel>
+                            <CheckBox Grid.Column="2" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding BlockCornerSwitching}"
+                                      AutomationProperties.Name="Don't switch PCs at screen corners" />
+                        </Grid>
+                        <Border Style="{StaticResource Divider}" />
+                        <Grid Style="{StaticResource SettingLine}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <TextBlock Text="&#xE765;" Style="{StaticResource Glyph}" FontSize="18" Margin="0,0,16,0" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="Keyboard shortcuts" Style="{StaticResource CardTitle}" />
+                                <TextBlock Text="Work from whichever PC has the keyboard plugged in." Style="{StaticResource CardDescription}" />
+                            </StackPanel>
+                            <CheckBox Grid.Column="2" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding HotkeysEnabled}"
+                                      AutomationProperties.Name="Keyboard shortcuts" />
+                            <Grid Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,12,0,0" IsEnabled="{Binding HotkeysEnabled}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="170" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8" VerticalAlignment="Center">
+                                    <Border Style="{StaticResource Key}"><TextBlock Text="Ctrl" FontSize="12" /></Border>
+                                    <Border Style="{StaticResource Key}"><TextBlock Text="Alt" FontSize="12" /></Border>
+                                    <Border Style="{StaticResource Key}"><TextBlock Text="Home" FontSize="12" /></Border>
+                                </StackPanel>
+                                <TextBlock Grid.Column="1" Text="Bring the pointer back to this PC" VerticalAlignment="Center" Margin="0,0,0,8"
+                                           TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8" VerticalAlignment="Center">
+                                    <Border Style="{StaticResource Key}"><TextBlock Text="Ctrl" FontSize="12" /></Border>
+                                    <Border Style="{StaticResource Key}"><TextBlock Text="Alt" FontSize="12" /></Border>
+                                    <Border Style="{StaticResource Key}"><TextBlock Text="F1 – F4" FontSize="12" /></Border>
+                                </StackPanel>
+                                <TextBlock Grid.Row="1" Grid.Column="1" Text="Jump to PC 1–4 (in layout order, left to right, top to bottom)" VerticalAlignment="Center"
+                                           TextWrapping="Wrap" Margin="0,0,0,8" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                <StackPanel Grid.Row="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Border Style="{StaticResource Key}"><TextBlock Text="Ctrl" FontSize="12" /></Border>
+                                    <Border Style="{StaticResource Key}"><TextBlock Text="Alt" FontSize="12" /></Border>
+                                    <Border Style="{StaticResource Key}"><TextBlock Text="P" FontSize="12" /></Border>
+                                </StackPanel>
+                                <TextBlock Grid.Row="2" Grid.Column="1" Text="Pause or resume sharing on this PC" VerticalAlignment="Center"
+                                           TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </Grid>
+                        </Grid>
+                        <Border Style="{StaticResource Divider}" />
+                        <Grid Style="{StaticResource SettingLine}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="&#xE72E;" Style="{StaticResource Glyph}" FontSize="18" Margin="0,0,16,0" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="Use this PC's lock screen and admin windows from other PCs" Style="{StaticResource CardTitle}" />
+                                <TextBlock Text="{Binding LockScreenStatus}" Style="{StaticResource CardDescription}" />
+                                <TextBlock Style="{StaticResource CardDescription}" Margin="0,6,0,0"
+                                           Text="Without it, Windows doesn't let normal apps control windows that run as administrator. To control those on this PC, run Ready KVM as administrator here." />
+                            </StackPanel>
+                            <CheckBox Grid.Column="2" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding LockScreenOn}"
+                                      IsEnabled="{Binding CanChangeLockScreen}" AutomationProperties.Name="Use this PC's lock screen and admin windows from other PCs" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- ================= Updates and source code ================= -->
+                <Border x:Name="UpdatesCard" Style="{StaticResource SectionCard}" DataContext="{Binding Updates}">
+                    <StackPanel>
+                        <TextBlock Text="Updates and source code" Style="{StaticResource SectionTitle}" />
+                        <TextBlock Text="{Binding IntroText}" Style="{StaticResource Caption}" />
+
+                        <DockPanel Margin="0,14,0,0">
+                            <Button DockPanel.Dock="Right" Click="CheckUpdates_Click" IsEnabled="{Binding CanCheck}" VerticalAlignment="Center" Margin="12,0,0,0">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Style="{StaticResource ButtonGlyph}" Text="&#xE72C;" />
+                                    <TextBlock Text="Check for updates" />
+                                </StackPanel>
+                            </Button>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="{Binding VersionText}" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                <TextBlock Text="{Binding LastCheckedText}" Style="{StaticResource Caption}" />
+                            </StackPanel>
+                        </DockPanel>
+                        <TextBlock Text="{Binding UpdatedText}" TextWrapping="Wrap" Margin="0,10,0,0" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource SystemFillColorSuccessBrush}"
+                                   Visibility="{Binding UpdatedText, Converter={StaticResource HasText}}" />
+                        <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Margin="0,10,0,0" Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                   Visibility="{Binding Status, Converter={StaticResource HasText}}" />
+                        <TextBlock Text="{Binding Problem}" TextWrapping="Wrap" Margin="0,10,0,0" Foreground="{DynamicResource SystemFillColorCriticalBrush}"
+                                   Visibility="{Binding Problem, Converter={StaticResource HasText}}" />
+
+                        <!-- A new version -->
+                        <Border Margin="0,14,0,0" Padding="14,12" CornerRadius="8" Background="{DynamicResource SystemFillColorAttentionBackgroundBrush}"
+                                Visibility="{Binding HasUpdate, Converter={StaticResource BoolToVisibility}}">
+                            <StackPanel>
+                                <TextBlock Text="{Binding NewTitle}" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                <TextBox Text="{Binding Notes, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="200" Margin="0,8,0,0"
+                                         VerticalScrollBarVisibility="Auto" AutomationProperties.Name="What's new" />
+                                <ProgressBar Height="4" Margin="0,10,0,0" Maximum="100" Value="{Binding Progress, Mode=OneWay}"
+                                             Visibility="{Binding IsDownloading, Converter={StaticResource BoolToVisibility}}" />
+                                <WrapPanel Margin="0,10,0,0">
+                                    <Button Style="{DynamicResource AccentButtonStyle}" Click="Install_Click" IsEnabled="{Binding CanInstall}" Margin="0,0,8,8">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Style="{StaticResource ButtonGlyph}" Text="&#xE896;" />
+                                            <TextBlock Text="{Binding InstallText}" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Click="ReleasePage_Click" Margin="0,0,8,8">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Style="{StaticResource ButtonGlyph}" Text="&#xE774;" />
+                                            <TextBlock Text="Release page" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Click="Skip_Click" IsEnabled="{Binding CanSkip}" Content="{Binding SkipText}" Margin="0,0,8,8" />
+                                </WrapPanel>
+                                <TextBlock Text="{Binding HowText}" Style="{StaticResource Caption}" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Divider}" Margin="0,16,0,14" />
+                        <Grid Style="{StaticResource SettingLine}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="&#xE895;" Style="{StaticResource Glyph}" FontSize="18" Margin="0,0,16,0" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="Check for updates automatically" Style="{StaticResource CardTitle}" />
+                                <TextBlock Text="About once a day, in the background." Style="{StaticResource CardDescription}" />
+                            </StackPanel>
+                            <CheckBox Grid.Column="2" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding CheckForUpdates}"
+                                      AutomationProperties.Name="Check for updates automatically" />
+                        </Grid>
+                        <TextBlock Text="{Binding ClickOnlyText}" Style="{StaticResource Caption}" Margin="0,12,0,0" />
+
+                        <TextBlock Text="What a check sends" Style="{StaticResource SmallHeading}" />
+                        <TextBlock Text="{Binding CheckSendsText}" Style="{StaticResource Caption}" />
+
+                        <TextBlock Text="Source code" Style="{StaticResource SmallHeading}" />
+                        <TextBlock Style="{StaticResource Caption}">
+                            <Hyperlink Click="Repository_Click" ToolTip="Open the Ready KVM project on GitHub"><Run Text="{Binding RepositoryText, Mode=OneWay}" /></Hyperlink>
+                        </TextBlock>
+                        <TextBlock Style="{StaticResource Caption}" Margin="0,4,0,0">
+                            <Hyperlink Click="Releases_Click">All releases</Hyperlink><Run Text="      " /><Hyperlink Click="Issues_Click">Report a problem or suggest an idea</Hyperlink>
+                        </TextBlock>
+                    </StackPanel>
+                </Border>
+
+                <!-- ================= About this PC ================= -->
+                <Border Style="{StaticResource SectionCard}">
+                    <StackPanel>
+                        <TextBlock Text="About this PC" Style="{StaticResource SectionTitle}" />
+                        <DockPanel Margin="0,0,0,8">
+                            <TextBlock Text="PC name" Width="150" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <TextBlock Text="{Binding MachineName}" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                        </DockPanel>
+                        <DockPanel Margin="0,0,0,8">
+                            <TextBlock Text="Device ID" Width="150" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <TextBlock Text="{Binding MachineId}" FontFamily="Consolas" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                        </DockPanel>
+                        <DockPanel Margin="0,0,0,8">
+                            <TextBlock Text="Network ports" Width="150" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <StackPanel>
+                                <TextBlock Text="{Binding Ports}" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                <TextBlock Text="{Binding PortError}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource SystemFillColorCriticalBrush}"
+                                           Visibility="{Binding HasPortError, Converter={StaticResource BoolToVisibility}}" />
+                            </StackPanel>
+                        </DockPanel>
+                        <DockPanel Margin="0,0,0,8">
+                            <TextBlock Text="Version" Width="150" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <TextBlock Text="{Binding Version}" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                        </DockPanel>
+                        <DockPanel Margin="0,0,0,4">
+                            <TextBlock Text="Log" Width="150" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <Button Content="Open log folder" HorizontalAlignment="Left" Command="{Binding OpenLogsCommand}"
+                                    ToolTip="Opens the folder with Ready KVM's log, to look into a problem or to send with a report" />
+                        </DockPanel>
+                    </StackPanel>
                 </Border>
             </StackPanel>
-        </Border>
-        <Border Style="{StaticResource Card}">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBlock Text="&#xE72C;" Style="{StaticResource Glyph}" FontSize="18" Margin="2,0,18,0" />
-                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                    <TextBlock Text="Check for updates automatically" Style="{StaticResource CardTitle}" />
-                    <TextBlock Style="{StaticResource CardDescription}"
-                               Text="Twice a day, Ready KVM asks GitHub whether a newer version exists. Nothing about you or your PCs is sent." />
-                </StackPanel>
-                <CheckBox Grid.Column="2" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding CheckForUpdates}" />
-            </Grid>
-        </Border>
-
-        <!-- ================= About ================= -->
-        <TextBlock Text="About this PC" Style="{StaticResource SectionHeader}" />
-        <Border Style="{StaticResource Card}">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="150" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
-                <TextBlock Text="PC name" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8" />
-                <TextBlock Grid.Column="1" Text="{Binding MachineName}" Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,0,0,8" />
-                <TextBlock Grid.Row="1" Text="Device ID" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8" />
-                <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding MachineId}" FontFamily="Consolas" Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,0,0,8" />
-                <TextBlock Grid.Row="2" Text="Network ports" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8" />
-                <StackPanel Grid.Row="2" Grid.Column="1" Margin="0,0,0,8">
-                    <TextBlock Text="{Binding Ports}" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-                    <TextBlock Text="{Binding PortError}" FontSize="12" Foreground="{DynamicResource SystemFillColorCriticalBrush}"
-                               Visibility="{Binding HasPortError, Converter={StaticResource BoolToVisibility}}" />
-                </StackPanel>
-                <TextBlock Grid.Row="3" Text="Version" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8" />
-                <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding Version}" Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,0,0,8" />
-                <TextBlock Grid.Row="4" Text="Source code" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8" />
-                <TextBlock Grid.Row="4" Grid.Column="1" Margin="0,0,0,8">
-                    <Hyperlink Command="{Binding OpenRepositoryCommand}" ToolTip="Open the Ready KVM project on GitHub"
-                               Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}">
-                        <Run Text="{Binding RepositoryLabel, Mode=OneWay}" />
-                    </Hyperlink>
-                </TextBlock>
-                <Button Grid.Row="5" Grid.Column="1" Content="Open log folder" HorizontalAlignment="Left" Margin="0,4,0,0" Command="{Binding OpenLogsCommand}" />
-            </Grid>
-        </Border>
-        <TextBlock Margin="4,6,0,0" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                   Text="Windows doesn't let normal apps control windows that run as administrator. To control those on this PC, run Ready KVM as administrator here." />
-    </StackPanel>
+        </ScrollViewer>
+    </Grid>
 </UserControl>

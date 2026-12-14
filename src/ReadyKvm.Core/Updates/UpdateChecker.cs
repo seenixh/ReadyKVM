@@ -58,7 +58,7 @@ public static class QuietInstall
     public static string? Problem(int exitCode) => exitCode switch
     {
         0 => null,
-        2 or 5 => "The update was cancelled.",
+        2 or 5 => "The update was canceled.",
         8 => "Windows needs to restart before the update can be installed. Restart this PC, then try again.",
         _ => $"The update wasn't installed (the installer stopped with code {exitCode}). Try again, and allow it when Windows asks for permission.",
     };

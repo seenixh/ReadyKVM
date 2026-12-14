@@ -1,6 +1,7 @@
+using System.ComponentModel;
 using System.Windows.Threading;
-using ReadyKvm.App.Services;
 using ReadyKvm.Core;
+using ReadyKvm.Windows.Updates;
 
 namespace ReadyKvm.App.ViewModels;
 
@@ -9,9 +10,9 @@ public sealed class ShellViewModel : ObservableObject
 {
     private readonly ReadyKvmHost _host;
     private readonly UiThrottle _refresh;
-    private readonly UpdateService _updates;
+    private readonly UpdatesModel _updates;
 
-    public ShellViewModel(ReadyKvmHost host, Dispatcher dispatcher, string? profile, UpdateService updates)
+    public ShellViewModel(ReadyKvmHost host, Dispatcher dispatcher, string? profile, UpdatesModel updates)
     {
         _host = host;
         _updates = updates;
@@ -19,10 +20,10 @@ public sealed class ShellViewModel : ObservableObject
         Sharing = new SharingViewModel(host);
         AutoDisable = new AutoDisableViewModel(host);
         Security = new SecurityViewModel(host);
-        Settings = new SettingsViewModel(host, profile, updates, dispatcher);
+        Settings = new SettingsViewModel(host, profile, updates);
 
         _refresh = new UiThrottle(dispatcher, TimeSpan.FromMilliseconds(120), Refresh);
-        updates.Changed += _refresh.Request;
+        updates.PropertyChanged += OnUpdatesChanged;
         host.StatusChanged += _refresh.Request;
         host.LayoutChanged += _refresh.Request;
         host.Settings.Changed += _refresh.Request;
@@ -47,10 +48,19 @@ public sealed class ShellViewModel : ObservableObject
     /// <summary>"active", "paused", "auto" or "error".</summary>
     public string StatusKind { get; private set; } = "active";
 
-    /// <summary>A newer version is on GitHub (shown as a link in the sidebar).</summary>
-    public bool UpdateAvailable => _updates.Available is not null;
+    /// <summary>A newer version is on GitHub and isn't skipped (shown as a link in the sidebar).</summary>
+    public bool UpdateAvailable => _updates.ShowBadge;
 
-    public string UpdateHint => _updates.Available is { } update ? $"Update available: {update.Version.ToString(3)}" : string.Empty;
+    public string UpdateHint => _updates.Available is { } update ? $"Update available: {update.VersionText}" : string.Empty;
+
+    private void OnUpdatesChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(UpdatesModel.ShowBadge) or nameof(UpdatesModel.Available))
+        {
+            OnPropertyChanged(nameof(UpdateAvailable));
+            OnPropertyChanged(nameof(UpdateHint));
+        }
+    }
 
     public string StatusTitle { get; private set; } = string.Empty;
 

@@ -35,6 +35,9 @@ public sealed class FileTransferService
         _sendBulk = sendBulk;
     }
 
+    /// <summary>Files are being copied to or from another PC right now.</summary>
+    public bool IsBusy => !_downloads.IsEmpty || !_uploads.IsEmpty;
+
     /// <summary>Makes files available for download and returns their manifest.</summary>
     public FileManifest RegisterOffer(Guid offerId, IReadOnlyList<string> paths)
     {

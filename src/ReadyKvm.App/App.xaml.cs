@@ -1,9 +1,12 @@
 using System.IO;
+using System.Reflection;
 using System.Windows;
+using System.Windows.Threading;
 using ReadyKvm.App.Services;
 using ReadyKvm.App.ViewModels;
 using ReadyKvm.Core;
 using ReadyKvm.Core.Diagnostics;
+using ReadyKvm.Windows.Updates;
 using Microsoft.Win32;
 
 namespace ReadyKvm.App;
@@ -16,6 +19,9 @@ namespace ReadyKvm.App;
 ///   --discovery-port N     UDP port for discovery (default 51901)
 ///   --local-only           accept connections from this PC only, no LAN discovery (diagnostics)
 ///   --page NAME            open on a page: devices, sharing, autodisable, security, settings
+///   --after-update         Setup opened Ready KVM again after Download and install: say how it went
+/// A copy with a profile keeps its options in READYKVM_PROFILE, READYKVM_LOCAL_ONLY, READYKVM_PORT and
+/// READYKVM_DISCOVERY_PORT, which Setup passes on to the copy it opens again after an update.
 /// </summary>
 public partial class App : Application
 {
@@ -30,7 +36,8 @@ public partial class App : Application
     private string? _profile;
     private bool _toldAboutTray;
     private readonly Dictionary<Guid, ApprovalWindow> _approvalWindows = new();
-    private UpdateService? _updates;
+    private UpdatesModel? _updates;
+    private DispatcherTimer? _updateTimer;
     private ReadyKvm.Windows.LockScreen.LockScreenInputClient? _lockScreen;
     private readonly ReadyKvm.Windows.WindowsPlatform _platform = new();
 
@@ -40,6 +47,7 @@ public partial class App : Application
 
         var minimized = false;
         var localOnly = false;
+        var afterUpdate = false;
         string? startPage = null;
         int? port = null, discoveryPort = null;
         for (var i = 0; i < e.Args.Length; i++)
@@ -51,6 +59,9 @@ public partial class App : Application
                     break;
                 case "--local-only":
                     localOnly = true;
+                    break;
+                case "--after-update":
+                    afterUpdate = true;
                     break;
                 case "--page" when i + 1 < e.Args.Length:
                     startPage = e.Args[++i].ToLowerInvariant();
@@ -73,6 +84,8 @@ public partial class App : Application
         {
             _profile = null;
         }
+
+        KeepTestCopyOptions(ref localOnly, ref port, ref discoveryPort);
 
         var instance = "Ready KVM-" + (_profile ?? "default");
         _singleInstance = new Mutex(true, $"Local\\{instance}", out var isFirst);
@@ -164,21 +177,19 @@ public partial class App : Application
             StartupRegistration.Refresh(_profile); // keeps the path current if the app moved
         }
 
-        _updates = new UpdateService(_host);
+        var version = Assembly.GetEntryAssembly()?.GetName().Version ?? new Version(0, 0, 0);
+        _updates = new UpdatesModel(new GitHubUpdates("ReadyKVM", version.ToString(3), ProjectLinks.InstallerPrefix), new KvmUpdatesHost(_host));
         _shell = new ShellViewModel(_host, Dispatcher, _profile, _updates);
         _tray = new TrayIcon(ShowWindow, paused => _host.SetManualPause(paused), () => _host.Engine.ReturnHome(), ExitApp);
-        _updates.UpdateFound += update => Dispatcher.BeginInvoke(() => _tray?.ShowNotification(
-            $"Ready KVM {update.Version.ToString(3)} is available",
-            "Open Settings to download and install it.",
-            null,
-            () =>
-            {
-                ShowWindow();
-                _window?.ShowPage("settings");
-            }));
-        if (!localOnly)
+        _updates.Notice += (title, text) => Dispatcher.BeginInvoke(() => _tray?.ShowNotification(title, text, null, ShowUpdates));
+        _updates.ShowRequested += () => Dispatcher.BeginInvoke(ShowUpdates);
+        // Setup has its administrator rights and asks Ready KVM to close; it opens it again when it's done.
+        _updates.ExitRequested += () => Dispatcher.BeginInvoke(ExitApp);
+        if (!localOnly || ProjectLinks.TestFeed is not null) // diagnostic runs don't look for updates, unless testing them
         {
-            _updates.Start();
+            _updateTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            _updateTimer.Tick += (_, _) => _updates.Tick();
+            _updateTimer.Start();
         }
         _shell.Refreshed += () => _tray.SetStatus(_shell.TrayStatus, _shell.IsPaused);
         _tray.SetStatus(_shell.TrayStatus, _shell.IsPaused);
@@ -219,6 +230,9 @@ public partial class App : Application
             ShowWindow();
         }
 
+        // After Download and install: say how it went, on the Updates card.
+        _updates.Start(afterUpdate);
+
 #if DEBUG
         if (e.Args.Contains("--preview-approval"))
         {
@@ -246,7 +260,7 @@ public partial class App : Application
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         SystemEvents.SessionSwitch -= OnSessionSwitch;
         _showWait?.Unregister(null);
-        _updates?.Dispose();
+        _updateTimer?.Stop();
         _tray?.Dispose();
         try
         {
@@ -278,6 +292,44 @@ public partial class App : Application
         }
 
         _window.Activate();
+    }
+
+    /// <summary>Settings, at the Updates card.</summary>
+    private void ShowUpdates()
+    {
+        ShowWindow();
+        _window?.ShowPage("settings");
+        Views.SettingsView.ShowCard("UpdatesCard");
+    }
+
+    /// <summary>
+    /// A copy with a profile (a second copy for testing) sets its options in its environment, which Setup passes on to
+    /// the copy it opens again after an update (with only --after-update): that one takes them back from there, so it
+    /// stays a test copy with its own settings, ports and update folder.
+    /// </summary>
+    private void KeepTestCopyOptions(ref bool localOnly, ref int? port, ref int? discoveryPort)
+    {
+        if (_profile is null && Environment.GetEnvironmentVariable("READYKVM_PROFILE") is { Length: > 0 } inherited)
+        {
+            _profile = string.Concat(inherited.Where(char.IsLetterOrDigit));
+            if (_profile.Length == 0)
+            {
+                _profile = null;
+                return;
+            }
+
+            localOnly |= Environment.GetEnvironmentVariable("READYKVM_LOCAL_ONLY") == "1";
+            port ??= int.TryParse(Environment.GetEnvironmentVariable("READYKVM_PORT"), out var p) ? p : null;
+            discoveryPort ??= int.TryParse(Environment.GetEnvironmentVariable("READYKVM_DISCOVERY_PORT"), out var d) ? d : null;
+        }
+
+        if (_profile is not null)
+        {
+            Environment.SetEnvironmentVariable("READYKVM_PROFILE", _profile);
+            Environment.SetEnvironmentVariable("READYKVM_LOCAL_ONLY", localOnly ? "1" : null);
+            Environment.SetEnvironmentVariable("READYKVM_PORT", port?.ToString());
+            Environment.SetEnvironmentVariable("READYKVM_DISCOVERY_PORT", discoveryPort?.ToString());
+        }
     }
 
     private void ShowApproval(ReadyKvm.Core.Net.PendingApproval approval)

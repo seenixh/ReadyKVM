@@ -68,8 +68,8 @@ public class UpdateTests
     public void What_the_installer_answered_is_explained()
     {
         Assert.Null(QuietInstall.Problem(0));
-        Assert.Equal("The update was cancelled.", QuietInstall.Problem(2));
-        Assert.Equal("The update was cancelled.", QuietInstall.Problem(5));
+        Assert.Equal("The update was canceled.", QuietInstall.Problem(2));
+        Assert.Equal("The update was canceled.", QuietInstall.Problem(5));
         Assert.StartsWith("Windows needs to restart", QuietInstall.Problem(8));
         Assert.StartsWith("The update wasn't installed (the installer stopped with code 1). Try again", QuietInstall.Problem(1));
     }

@@ -45,8 +45,9 @@ Drag the PCs into the places they sit on your desk.
 | Security key | The default pairing method. Each PC has a key, and *Pair* on *Devices* takes the other PC's key. This PC remembers that key for that PC only, so PCs with different keys can all be paired, and its own key doesn't change. When you type a key, its dashes show from the start and the capitals are put in for you. Keys are stored encrypted with Windows DPAPI. |
 | Disconnect | *Disconnect* on *Devices* (in a PC's ⋯ menu on Windows) keeps both PCs apart, even after a restart, until either one clicks *Reconnect*. They stay paired. |
 | Auto-disable | Each rule triggers *while running* or *while focused*. While paused, Ready KVM removes its input hooks on that PC, which helps with anti-cheat, and the other PCs skip it. |
-| Updates | Twice a day, and from *Settings → Check for updates*, Ready KVM asks GitHub for the latest release. Nothing about you or your PCs is sent. When a newer version exists, *Download and install* fetches the installer from this repository's releases, checks its SHA-256 against the one GitHub publishes, and runs it quietly: Windows asks for permission, the installer shows only its progress and keeps the choices made at the last install, and Ready KVM closes and starts again. |
+| Updates | About once a day (a minute after it starts, then every 20 hours; *Check for updates automatically* turns that off), and from *Check for updates* on *Settings → Updates and source code*, Ready KVM asks GitHub for the latest release. Nothing about you or your PCs is sent. A new version shows there with its notes and *Download and install*, *Release page* and *Skip this version*; the notification area mentions it once. Updates install **only when you click** *Download and install*, because Setup needs administrator rights, and **never in the middle of using your PCs**: not while another PC is using this one, while your keyboard and mouse are on another PC, or while files are being copied. The installer is downloaded from this repository's releases and checked (its size, the SHA-256 published next to it and the one GitHub reports, that it's Ready KVM's installer, and that it's newer). Windows asks for administrator approval, then Ready KVM closes, Setup installs with only its progress showing (keeping the choices made at the last install), and Ready KVM opens again on the Updates card and says once whether the update went in, and why not if it didn't. |
 | Lock screen and admin windows | When a PC is locked, your other PCs can still move to it and type on its lock screen, for example to enter your PIN. They can also use its UAC prompts (*Do you want to allow this app to make changes to your device?*) and windows running as administrator, such as an admin terminal. This needs the small *Ready KVM input helper* service, which the installer adds. *Settings* turns it off and on. |
+| Settings | Its cards (*General*, *Pointer and keyboard*, *Updates and source code*, *About this PC*) scroll beside a list of them that follows the scrolling and goes to the one clicked. *Find a setting* above the list (`Ctrl+F`) finds a setting by the words on it, in its description or its shortcuts, and lights it up when you go to it. In a narrow window the list makes way for the cards. |
 | Other | Notification-area icon, start with Windows, notifications, light/dark theme, and blocking specific PCs. |
 
 ## Linux
@@ -194,7 +195,7 @@ powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
 ```
 
 This publishes a self-contained build, so target PCs don't need .NET, and writes
-`installer\Output\ReadyKVM-Setup-<version>.exe`. The version comes from `src\ReadyKvm.App\ReadyKvm.App.csproj`.
+`installer\Output\ReadyKVM-Setup-<version>.exe` and its `.sha256`. The version comes from `src\ReadyKvm.App\ReadyKvm.App.csproj`.
 The installer:
 
 - installs to `Program Files\Ready KVM` and adds a Start menu shortcut, plus a desktop shortcut if you want one;
@@ -205,7 +206,10 @@ The installer:
 - installs the **input helper** service, so your other PCs can use this PC's lock screen, UAC prompts and
   windows running as administrator. Turn it off (or on again) under *Settings* in Ready KVM; Windows asks for
   permission, and updates keep your choice;
-- closes a running copy during upgrades, and keeps your settings, pairings and approvals;
+- closes a running copy during upgrades, and keeps your settings, pairings and approvals. Started by *Download and
+  install* (`/UPDATE=click /UPDATEPID=<pid>`), it asks Ready KVM to close only once it has its administrator rights
+  (so a declined prompt leaves Ready KVM running), and opens it again afterwards with `--after-update`, also when
+  the update didn't go in. Versions before 0.9.0 run it with `/CLOSEAPPLICATIONS /relaunch=yes`, which still works;
 - removes the firewall rule and the startup entry when you uninstall. Your settings in
   `%LOCALAPPDATA%\Ready KVM` are kept.
 
@@ -230,11 +234,19 @@ permissions set. It builds on Windows; no Linux PC is needed.
 
 1. Raise `<Version>` in the `.csproj` files of `ReadyKvm.App`, `ReadyKvm.Core`, `ReadyKvm.Windows` and `ReadyKvm.Linux`.
 2. Build the installer with `installer\build-installer.ps1` and the Linux package with `linux\build-package.ps1`.
-3. On GitHub, create a release tagged `vX.Y.Z` (for example `v0.4.0`) and attach `ReadyKVM-Setup-X.Y.Z.exe`
-   and `ReadyKVM-X.Y.Z-linux-x64.tar.gz`.
+3. On GitHub, create a release tagged `vX.Y.Z` (for example `v0.4.0`) and attach `ReadyKVM-Setup-X.Y.Z.exe`,
+   `ReadyKVM-Setup-X.Y.Z.exe.sha256` and `ReadyKVM-X.Y.Z-linux-x64.tar.gz`.
 
 Installed copies find the release on their next update check. The check needs the `v` tag format and an
-installer asset whose name starts with `ReadyKVM-Setup`.
+installer asset whose name starts with `ReadyKVM-Setup` (with its `.sha256` from 0.9.0 on).
+
+To try an update without touching the installed Ready KVM, build test installers with
+`ISCC.exe /DTestDir=<folder> /DAppVersion=X.Y.Z /DSourceDir=<published folder> installer\ReadyKVM.iss`
+(add `/DTestFail` or `/DTestQuit` for an update that doesn't go in). They install into `<folder>\app` only, without
+administrator rights. Run that copy with `--profile NAME --local-only` and other ports, and point it at a test
+release with `READYKVM_UPDATE_URL` (a copy with a profile that isn't running as administrator only):
+`READYKVM_TEST_QUICK=1` checks after 3 seconds, and `READYKVM_TEST_ACTION` (`install`, `skip`, `render:<file.png>`)
+or, in the copy Setup opens again, `READYKVM_TEST_AFTER` takes a step after the first check.
 
 ### First-time setup
 
@@ -265,6 +277,10 @@ installer asset whose name starts with `ReadyKVM-Setup`.
 | `--port N` / `--discovery-port N` | Change the TCP and UDP ports. |
 | `--local-only` | Accept connections from this PC only and skip LAN discovery (for diagnostics). |
 | `--page NAME` | Open on a page: `devices`, `sharing`, `autodisable`, `security` or `settings`. |
+| `--after-update` | Used by Setup when it opens Ready KVM again after *Download and install*. |
+
+A copy with `--profile` keeps its options in its environment (`READYKVM_PROFILE`, `READYKVM_LOCAL_ONLY`,
+`READYKVM_PORT`, `READYKVM_DISCOVERY_PORT`), so the copy Setup opens again after an update is the same copy.
 
 Settings, logs and temporary transfer files are in `%LOCALAPPDATA%\Ready KVM`.
 
@@ -288,7 +304,8 @@ src/ReadyKvm.Core      everything shared by Windows and Linux (plain .NET, no OS
   Trust/                trusted-network rules
   ReadyKvmHost.cs          wires everything together
 src/ReadyKvm.Windows   Windows platform: low-level hooks (WH_MOUSE_LL / WH_KEYBOARD_LL), SendInput,
-                       monitors, DPAPI, network profiles (Network List Manager), input helper
+                       monitors, DPAPI, network profiles (Network List Manager), input helper, and the
+                       Updates card's checks, download and Setup (Updates/)
 src/ReadyKvm.App       WPF app: Fluent UI, tray icon, clipboard access, overlay windows
 src/ReadyKvm.Linux     the readykvm command: uinput virtual devices, key mapping, XRandR monitors, Wayland clipboard,
                        this PC's own mouse and keyboard (Input/Capture: Wayland edge strips, GNOME's input
@@ -297,7 +314,7 @@ src/ReadyKvm.Linux     the readykvm command: uinput virtual devices, key mapping
 linux/                 Linux installer, systemd user service, app menu entry and package script
 docs/images/           the screenshots in this README (the Linux one is drawn by the tests, with
                        READYKVM_SCREENSHOTS set: devices-readme.png)
-tests/ReadyKvm.Core.Tests  260 unit and loopback integration tests (the Linux window's pages are drawn off-screen,
+tests/ReadyKvm.Core.Tests  281 unit and loopback integration tests (the Linux window's pages are drawn off-screen,
                        the Wayland edge capture runs against a pretend Wayland desktop, and the GNOME capture
                        against a pretend input capture portal and EI server)
 ```

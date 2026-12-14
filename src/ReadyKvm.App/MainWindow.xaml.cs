@@ -70,12 +70,21 @@ public partial class MainWindow : Window
     {
         if (sender is RadioButton button && _pages is not null && _pages.TryGetValue(button, out var page))
         {
+            // Settings scrolls its cards itself, beside the list of its sections that stays in view
+            var scrollsItself = page is SettingsView;
+            PageScroller.VerticalScrollBarVisibility = scrollsItself ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
+            PageHost.Margin = scrollsItself ? new Thickness(40, 32, 24, 0) : new Thickness(40, 32, 40, 40);
             PageHost.Content = page;
             PageScroller.ScrollToTop();
         }
     }
 
-    private void Update_Click(object sender, RoutedEventArgs e) => ShowPage("settings");
+    /// <summary>The sidebar's "Update available": Settings, at the Updates card.</summary>
+    private void Update_Click(object sender, RoutedEventArgs e)
+    {
+        ShowPage("settings");
+        SettingsView.ShowCard("UpdatesCard");
+    }
 
     private void UpdateStatusDot()
     {

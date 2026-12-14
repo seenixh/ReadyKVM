@@ -158,6 +158,18 @@ public sealed class KvmEngine : IDisposable
     /// <summary>The pointer is on this PC (either used locally or driven by another PC).</summary>
     public bool IsCursorHere => ActiveMachine == _localId;
 
+    /// <summary>Files dragged from another PC are on their way here, or being dropped.</summary>
+    public bool IsReceivingDrag
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _incoming is { IsDone: false };
+            }
+        }
+    }
+
     public IReadOnlyList<ScreenRect> LocalMonitors
     {
         get
