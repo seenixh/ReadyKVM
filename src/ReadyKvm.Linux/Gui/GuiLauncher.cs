@@ -43,13 +43,14 @@ internal static class GuiLauncher
         }
 
         Log.Initialize(Path.Combine(dataDir, "logs"), "window.log");
-        Log.Info($"Ready KVM {AppInfo.Version} window opening");
+        CrashGuard.Install();
+        Log.Info($"Ready KVM {AppInfo.Version} window opening on {LinuxReports.SystemText}");
 
         MainWindow? window = null;
         var model = new MainViewModel(
             new SocketServiceLink(ControlProtocol.SocketPath(dataDir)),
             new LinuxDesktop(dataDir, () => window),
-            new LinuxUpdater());
+            new LinuxUpdater(dataDir));
         GuiApp.CreateMainWindow = () => window = new MainWindow(model);
 
         using var showRequests = ListenForShowRequests(dataDir, () => Dispatcher.UIThread.Post(() =>

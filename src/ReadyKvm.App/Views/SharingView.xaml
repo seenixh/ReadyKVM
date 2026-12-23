@@ -71,6 +71,21 @@
                     <CheckBox Grid.Column="2" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding ShareFiles}" />
                 </Grid>
             </Border>
+            <Border Style="{StaticResource Card}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="Keep copied passwords on this PC" Style="{StaticResource CardTitle}" />
+                        <TextBlock Style="{StaticResource CardDescription}"
+                                   Text="Password managers mark what they copy as private. With this on, those copies aren't sent to your other PCs." />
+                    </StackPanel>
+                    <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding KeepPrivateCopies}"
+                              AutomationProperties.Name="Keep copied passwords on this PC" />
+                </Grid>
+            </Border>
         </StackPanel>
 
         <!-- ================= Drag and drop ================= -->

@@ -1214,6 +1214,7 @@ internal sealed class WaylandCapture : ICaptureBackend
 
         var edges = _enabled ? _context.LinkedEdges() : [];
         var blockCorners = _context.BlockCorners();
+        var corner = _context.CornerPixels();
         var placed = _outputs.Where(o => o.Logical is not null).ToList();
         var outputs = placed.Select(o => o.Logical!.Value).ToList();
         var wanted = new List<(Output Output, Edge Edge, int Margin)>();
@@ -1225,7 +1226,7 @@ internal sealed class WaylandCapture : ICaptureBackend
                 if (EdgeStrips.IsOuter(outputs, rect, edge))
                 {
                     var length = edge is Edge.Top or Edge.Bottom ? rect.Width : rect.Height;
-                    wanted.Add((output, edge, EdgeStrips.Margin(length, blockCorners)));
+                    wanted.Add((output, edge, EdgeStrips.Margin(length, blockCorners, corner)));
                 }
             }
         }

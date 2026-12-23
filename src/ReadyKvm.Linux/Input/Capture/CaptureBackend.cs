@@ -42,6 +42,9 @@ internal sealed class CaptureContext
     /// <summary>The engine's "don't switch in the corners" setting.</summary>
     public Func<bool> BlockCorners { get; set; } = () => true;
 
+    /// <summary>How far from a corner that setting reaches.</summary>
+    public Func<int> CornerPixels { get; set; } = () => EdgeStrips.CornerMargin;
+
     /// <summary>This PC's monitors, in the coordinates other PCs use for it.</summary>
     public Func<IReadOnlyList<ScreenRect>> Monitors { get; set; } = () => [];
 
@@ -59,7 +62,7 @@ internal sealed class CaptureContext
 /// </summary>
 internal static class EdgeStrips
 {
-    /// <summary>The corner left free at each end of a strip when switching in corners is blocked (as the engine does).</summary>
+    /// <summary>The corner left free at each end of a strip when switching in corners is blocked (as the engine does), unless the user chose another size.</summary>
     public const int CornerMargin = 24;
 
     /// <summary>
@@ -75,7 +78,7 @@ internal static class EdgeStrips
         });
 
     /// <summary>The margin at each end of a strip along an edge <paramref name="length"/> long.</summary>
-    public static int Margin(int length, bool blockCorners) => blockCorners ? Math.Min(CornerMargin, length / 4) : 0;
+    public static int Margin(int length, bool blockCorners, int corner = CornerMargin) => blockCorners ? Math.Min(corner, length / 4) : 0;
 
     /// <summary>
     /// The spot on this PC's screen (in Ready KVM's coordinates, exactly on the edge) for a spot on a strip:

@@ -8,6 +8,12 @@ public sealed record FileManifest(IReadOnlyList<FileEntry> Entries)
 {
     public static readonly FileManifest Empty = new(Array.Empty<FileEntry>());
 
+    /// <summary>
+    /// What was selected (or is in a selected folder) but couldn't be read, so it isn't part of the offer. Only known
+    /// on the PC the files are on: it isn't sent.
+    /// </summary>
+    public IReadOnlyList<string> Skipped { get; init; } = Array.Empty<string>();
+
     public long TotalBytes => Entries.Where(e => !e.IsDirectory).Sum(e => e.Size);
 
     public int FileCount => Entries.Count(e => !e.IsDirectory);
@@ -23,6 +29,9 @@ public sealed record FileManifest(IReadOnlyList<FileEntry> Entries)
         var top = TopLevelNames;
         return top.Count == 1 ? top[0] : $"{top.Count} items";
     }
+
+    /// <summary>For the log, without the names: they can say a lot about someone.</summary>
+    public string Summary => $"{FileCount:N0} file{(FileCount == 1 ? string.Empty : "s")}, {TotalBytes / 1048576.0:0.0} MB";
 
     public void Write(PacketWriter w)
     {

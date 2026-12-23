@@ -20,8 +20,18 @@ public sealed class LockScreenInputClient : IDisposable
     /// <summary>How long to wait between attempts to reach the helper while it isn't there.</summary>
     private const long RetryMs = 500;
 
+    /// <summary>How long to leave a helper alone that stopped taking input.</summary>
+    private const long StuckRetryMs = 1_000;
+
     /// <summary>How long the helper has to say it accepts this program.</summary>
     private const int AcceptTimeoutMs = 1000;
+
+    /// <summary>
+    /// How long the helper may take to accept input. It normally takes it at once, but can be slow just after the PC
+    /// woke up, when a PIN may be on its way to the lock screen, so it gets a while. One that's really stuck would hold
+    /// up this PC's own mouse and keyboard too, so it's given up on and input goes the ordinary way.
+    /// </summary>
+    internal const int WriteTimeoutMs = 1_500;
 
     private readonly string _pipeName;
     private readonly Func<SafePipeHandle, bool> _verifyServer;
@@ -65,10 +75,26 @@ public sealed class LockScreenInputClient : IDisposable
 
             try
             {
-                _pipe.Write(frame);
-                return true;
+                var write = _pipe.WriteAsync(frame);
+                if (write.IsCompleted)
+                {
+                    write.GetAwaiter().GetResult();
+                    return true;
+                }
+
+                var pending = write.AsTask();
+                if (pending.Wait(WriteTimeoutMs))
+                {
+                    return true;
+                }
+
+                _ = pending.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+                Log.Warn("Input helper: it stopped taking input; sending input the ordinary way until it answers again");
+                ClosePipe();
+                _nextAttemptTicks = Environment.TickCount64 + StuckRetryMs;
+                return false;
             }
-            catch (IOException)
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException or AggregateException)
             {
                 Log.Info("Input helper: connection lost");
                 ClosePipe();

@@ -1,0 +1,30 @@
+# Builds everything and runs all the tests on every push and pull request.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    # The tests cover the Windows and the Linux program; they run on Windows.
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Build
+        run: dotnet build ReadyKvm.slnx -c Release --nologo
+      - name: Test
+        run: dotnet test ReadyKvm.slnx -c Release --no-build --nologo

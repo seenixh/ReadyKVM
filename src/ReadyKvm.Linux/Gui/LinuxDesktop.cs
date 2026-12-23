@@ -46,6 +46,28 @@ internal sealed class LinuxDesktop(string dataDir, Func<TopLevel?> window) : IDe
         return folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
     }
 
+    public async Task<string?> PickSaveFileAsync(string title, string name)
+    {
+        var storage = window()?.StorageProvider ?? throw new InvalidOperationException("Files can't be saved from here.");
+        if (!storage.CanSave)
+        {
+            // No file dialog on this desktop: next to the user's other files.
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), name);
+        }
+
+        var file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = title,
+            SuggestedFileName = name,
+            DefaultExtension = "txt",
+            FileTypeChoices = [new FilePickerFileType("Text file") { Patterns = ["*.txt"], MimeTypes = ["text/plain"] }],
+            SuggestedStartLocation = await storage.TryGetWellKnownFolderAsync(WellKnownFolder.Desktop),
+        });
+        return file?.TryGetLocalPath();
+    }
+
+    public Task SaveLogsAsync(string path, IReadOnlyList<string>? service) => Task.Run(() => LinuxReports.Save(dataDir, path, service));
+
     public async Task<bool?> StartsAtLoginAsync() => await ServiceEnabledAsync() switch
     {
         "enabled" => true,

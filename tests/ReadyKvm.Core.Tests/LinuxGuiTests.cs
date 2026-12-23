@@ -8,6 +8,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using ReadyKvm.Core.Updates;
 using ReadyKvm.Linux.Control;
+using ReadyKvm.Linux.Updates;
 using ReadyKvm.Linux.Gui;
 using ReadyKvm.Linux.Gui.ViewModels;
 using ReadyKvm.Linux.Input.Capture;
@@ -108,7 +109,7 @@ public sealed class LinuxGuiTests
                 },
                 _ => Status,
             };
-            return Task.FromResult<ControlResponse?>(new ControlResponse(Status));
+            return Task.FromResult<ControlResponse?>(new ControlResponse(Status) { Report = request.Command == ControlCommand.Report ? ["Sharing: on"] : null });
         }
 
         private static LayoutCell Empty(int row, int column) => new(row, column, null, string.Empty, string.Empty, "empty", false, false);
@@ -173,6 +174,18 @@ public sealed class LinuxGuiTests
 
         public Task<string?> PickFolderAsync(string? current) => Task.FromResult<string?>("/home/deck/Received");
 
+        public string? SaveTo { get; set; } = "/home/deck/Desktop/logs.txt";
+
+        public IReadOnlyList<string>? Report { get; private set; }
+
+        public Task<string?> PickSaveFileAsync(string title, string name) => Task.FromResult(SaveTo);
+
+        public Task SaveLogsAsync(string path, IReadOnlyList<string>? service)
+        {
+            Report = service;
+            return Task.CompletedTask;
+        }
+
         public Task<bool?> StartsAtLoginAsync() => Task.FromResult<bool?>(true);
 
         public Task SetStartsAtLoginAsync(bool enabled) => Task.CompletedTask;
@@ -199,6 +212,14 @@ public sealed class LinuxGuiTests
         /// <summary>Already up to date: the check finds nothing newer.</summary>
         public bool UpToDate { get; init; }
 
+        public UpdateMemory Memory { get; private set; } = new() { LastCheckUtc = DateTime.UtcNow.Date.AddHours(12).AddDays(-3) };
+
+        public (bool Installed, string Text)? Outcome { get; set; }
+
+        public void Skip(string? version) => Memory = Memory with { SkipVersion = version };
+
+        public (bool Installed, string Text)? TakeOutcome() => Outcome;
+
         public Task<UpdateInfo?> CheckAsync(CancellationToken ct) => UpToDate ? Task.FromResult<UpdateInfo?>(null) : Task.FromResult<UpdateInfo?>(new UpdateInfo(
             new Version(0, 6, 1), "v0.6.1", $"{AppLinks.ReleasesUrl}/tag/v0.6.1",
             $"{AppLinks.DownloadPrefix}v0.6.1/ReadyKVM-0.6.1-linux-x64.tar.gz", "ReadyKVM-0.6.1-linux-x64.tar.gz", "ABCD")
@@ -206,10 +227,14 @@ public sealed class LinuxGuiTests
             Notes = "## What's new\n- **Faster** clipboard on KDE\n- Fixes `readykvm status` on SteamOS",
         });
 
-        public Task InstallAsync(UpdateInfo update, IProgress<string> status, CancellationToken ct)
+        public async Task InstallAsync(UpdateInfo update, IProgress<UpdateProgress> status, Func<Task<string?>>? waits, CancellationToken ct)
         {
+            if (waits is not null && await waits() is { } reason)
+            {
+                throw new UpdateWaitsException(reason);
+            }
+
             Installed = true;
-            return Task.CompletedTask;
         }
     }
 
@@ -598,6 +623,92 @@ public sealed class LinuxGuiTests
         Assert.Equal("Version 0.6.1 is available", model.Settings.UpdateTitle);
         Assert.Equal("What's new\n• Faster clipboard on KDE\n• Fixes readykvm status on SteamOS", model.Settings.UpdateNotes);
         Assert.True(model.Settings.InstallCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task An_update_in_the_middle_of_using_the_PC_is_asked_about_first()
+    {
+        var service = new FakeService { Status = SampleStatus(controlledBy: "GAMING-PC") with { UpdateWaits = "GAMING-PC is using this PC right now." } };
+        var updates = new FakeUpdates();
+        var model = new MainViewModel(service, new FakeDesktop(), updates);
+        await model.RefreshAsync();
+        await Task.Delay(50);
+
+        model.Settings.InstallCommand.Execute(null);
+        await Task.Delay(50);
+        Assert.False(updates.Installed);
+        Assert.StartsWith("GAMING-PC is using this PC right now.", model.Settings.UpdateProblem);
+        Assert.Equal("Install anyway", model.Settings.InstallText);
+
+        // The other PC left: nothing to ask any more.
+        service.Status = SampleStatus();
+        await model.RefreshAsync();
+        Assert.False(model.Settings.HasUpdateProblem);
+        Assert.Equal("Download and install", model.Settings.InstallText);
+
+        // Asked, and wanted anyway.
+        service.Status = SampleStatus() with { UpdateWaits = "Files are being copied." };
+        model.Settings.InstallCommand.Execute(null);
+        await Task.Delay(50);
+        Assert.False(updates.Installed);
+        model.Settings.InstallCommand.Execute(null);
+        await Task.Delay(50);
+        Assert.True(updates.Installed);
+    }
+
+    [Fact]
+    public async Task A_skipped_version_is_not_hinted_at_but_stays_on_the_page()
+    {
+        var service = new FakeService();
+        var updates = new FakeUpdates();
+        var model = new MainViewModel(service, new FakeDesktop(), updates);
+        await model.RefreshAsync();
+        await Task.Delay(50);
+        Assert.True(model.HasUpdateHint);
+
+        model.Settings.SkipCommand.Execute(null);
+        Assert.Equal("0.6.1", updates.Memory.SkipVersion);
+        Assert.False(model.HasUpdateHint);
+        Assert.True(model.Settings.HasUpdate);
+        Assert.Equal("Version 0.6.1 is available (skipped)", model.Settings.UpdateTitle);
+        Assert.Equal("Don't skip it", model.Settings.SkipText);
+
+        model.Settings.SkipCommand.Execute(null);
+        Assert.Null(updates.Memory.SkipVersion);
+        Assert.True(model.HasUpdateHint);
+    }
+
+    [Fact]
+    public void The_window_an_update_opened_again_says_how_it_went()
+    {
+        var model = new MainViewModel(new FakeService(), new FakeDesktop(), new FakeUpdates { UpToDate = true, Outcome = (true, "Updated to version 0.6.0.") });
+        Assert.Equal(GuiPage.Settings, model.Page);
+        Assert.True(model.Settings.WasUpdated);
+        Assert.False(model.Settings.HasUpdateProblem);
+
+        model = new MainViewModel(new FakeService(), new FakeDesktop(), new FakeUpdates { UpToDate = true, Outcome = (false, "Version 0.6.1 wasn't installed.") });
+        Assert.Equal(GuiPage.Settings, model.Page);
+        Assert.False(model.Settings.WasUpdated);
+        Assert.Equal("Version 0.6.1 wasn't installed.", model.Settings.UpdateProblem);
+    }
+
+    [Fact]
+    public async Task The_logs_are_saved_where_the_user_says_and_the_page_says_where()
+    {
+        var desktop = new FakeDesktop { SaveTo = null };
+        var model = new MainViewModel(new FakeService(), desktop, new FakeUpdates());
+        await model.RefreshAsync();
+        model.Settings.SaveLogsCommand.Execute(null);
+        await Task.Yield();
+        Assert.False(model.Settings.HasSavedLogs); // canceled
+
+        desktop.SaveTo = "/home/deck/Desktop/logs.txt";
+        model.Settings.ReportProblemCommand.Execute(null);
+        await Task.Yield();
+        Assert.True(model.Settings.HasSavedLogs);
+        Assert.Contains("/home/deck/Desktop/logs.txt", model.Settings.SavedLogsText);
+        Assert.Equal(["Sharing: on"], desktop.Report);
+        Assert.StartsWith($"{AppLinks.IssuesUrl}/new?body=", desktop.Opened.Single());
     }
 
     // ---- drawing the pages ----------------------------------------------------------------------------------

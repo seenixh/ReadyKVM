@@ -2,10 +2,13 @@ using System.IO;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Threading;
+using ReadyKvm.App.Overlays;
 using ReadyKvm.App.Services;
 using ReadyKvm.App.ViewModels;
 using ReadyKvm.Core;
+using ReadyKvm.Core.Clipboard;
 using ReadyKvm.Core.Diagnostics;
+using ReadyKvm.Windows;
 using ReadyKvm.Windows.Updates;
 using Microsoft.Win32;
 
@@ -39,11 +42,15 @@ public partial class App : Application
     private UpdatesModel? _updates;
     private DispatcherTimer? _updateTimer;
     private ReadyKvm.Windows.LockScreen.LockScreenInputClient? _lockScreen;
+    private PowerEvents? _power;
+    private TransferWindow? _transferWindow;
+    private long _transferShownTicks;
     private readonly ReadyKvm.Windows.WindowsPlatform _platform = new();
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        System.Windows.Forms.Application.EnableVisualStyles(); // for the message boxes with buttons of their own (Reports.Say)
 
         var minimized = false;
         var localOnly = false;
@@ -108,6 +115,8 @@ public partial class App : Application
         }
         var dataDirectory = _profile is null ? root : Path.Combine(root, "profiles", _profile);
         Log.Initialize(Path.Combine(dataDirectory, "logs"));
+        var version = Assembly.GetEntryAssembly()?.GetName().Version ?? new Version(0, 0, 0);
+        Log.Info($"Started: Ready KVM {version.ToString(3)}{(_profile is null ? string.Empty : " (a test copy)")} on {WindowsInfo.Text}");
         if (migrationNote is not null)
         {
             Log.Info(migrationNote);
@@ -118,7 +127,11 @@ public partial class App : Application
             Log.Error("Unhandled UI error", args.Exception);
             args.Handled = true;
         };
-        AppDomain.CurrentDomain.UnhandledException += (_, args) => Log.Error("Fatal error", args.ExceptionObject as Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            Log.Error("Fatal error: Ready KVM closes", args.ExceptionObject as Exception);
+            Log.Flush(TimeSpan.FromSeconds(2)); // the process ends right after this
+        };
         TaskScheduler.UnobservedTaskException += (_, args) =>
         {
             Log.Error("Background task error", args.Exception);
@@ -126,7 +139,7 @@ public partial class App : Application
         };
 
         var bridge = new DesktopBridge(Dispatcher);
-        _clipboard = new WpfClipboard(Dispatcher);
+        _clipboard = new WpfClipboard();
         _clipboard.Attach();
 
         _host = new ReadyKvmHost(dataDirectory, _platform);
@@ -171,16 +184,17 @@ public partial class App : Application
 
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         SystemEvents.SessionSwitch += OnSessionSwitch;
+        _power = new PowerEvents(OnGoingToSleep, () => _host.Peers.OnAwake());
+        _host.Clipboard.TransferChanged += OnTransferChanged;
 
         if (!localOnly)
         {
             StartupRegistration.Refresh(_profile); // keeps the path current if the app moved
         }
 
-        var version = Assembly.GetEntryAssembly()?.GetName().Version ?? new Version(0, 0, 0);
         _updates = new UpdatesModel(new GitHubUpdates("ReadyKVM", version.ToString(3), ProjectLinks.InstallerPrefix), new KvmUpdatesHost(_host));
         _shell = new ShellViewModel(_host, Dispatcher, _profile, _updates);
-        _tray = new TrayIcon(ShowWindow, paused => _host.SetManualPause(paused), () => _host.Engine.ReturnHome(), ExitApp);
+        _tray = new TrayIcon(ShowWindow, paused => _host.SetManualPause(paused), () => _host.Engine.ReturnHome(), _host.LockAll, ExitApp);
         _updates.Notice += (title, text) => Dispatcher.BeginInvoke(() => _tray?.ShowNotification(title, text, null, ShowUpdates));
         _updates.ShowRequested += () => Dispatcher.BeginInvoke(ShowUpdates);
         // Setup has its administrator rights and asks Ready KVM to close; it opens it again when it's done.
@@ -230,6 +244,11 @@ public partial class App : Application
             ShowWindow();
         }
 
+        if (_host.Settings.LoadProblem is { } problem)
+        {
+            Dispatcher.BeginInvoke(() => Reports.Say("Ready KVM's settings file was damaged", problem, null));
+        }
+
         // After Download and install: say how it went, on the Updates card.
         _updates.Start(afterUpdate);
 
@@ -239,6 +258,15 @@ public partial class App : Application
             // Design check only: the prompt with sample data. Buttons act on a PC id that doesn't exist.
             new ApprovalWindow(new ReadyKvm.Core.Net.PendingApproval(Guid.NewGuid()), _host.Peers)
                 .ShowPreview("LIVING-ROOM-PC", "192.168.1.50", "482 913");
+        }
+
+        if (e.Args.Contains("--preview-copy"))
+        {
+            // Design check only: the copy window, going up to 90%.
+            var copied = 0.0;
+            var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+            timer.Tick += (_, _) => OnTransferChanged(new ClipboardTransfer("LIVING-ROOM-PC", "Holiday photos and 12 more", 1_840_000_000, copied = Math.Min(0.9, copied + 0.02), false));
+            timer.Start();
         }
 
         if (e.Args.Contains("--test-cursor-hider"))
@@ -259,6 +287,7 @@ public partial class App : Application
     {
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         SystemEvents.SessionSwitch -= OnSessionSwitch;
+        _power?.Dispose();
         _showWait?.Unregister(null);
         _updateTimer?.Stop();
         _tray?.Dispose();
@@ -387,6 +416,45 @@ public partial class App : Application
 
     private void OnDisplaySettingsChanged(object? sender, EventArgs e) => _host?.Engine.RefreshDisplays();
 
+    /// <summary>Windows waits for this (two seconds at most): long enough for the other PCs to be told.</summary>
+    private void OnGoingToSleep()
+    {
+        _host?.Peers.OnGoingToSleep();
+        Thread.Sleep(200);
+    }
+
+    private void OnTransferChanged(ClipboardTransfer transfer)
+    {
+        // Every bit that arrives is reported, faster than anyone can read.
+        var now = Environment.TickCount64;
+        if (!transfer.Done && transfer.Progress > 0 && now - Interlocked.Read(ref _transferShownTicks) < 100)
+        {
+            return;
+        }
+
+        Interlocked.Exchange(ref _transferShownTicks, now);
+        Dispatcher.BeginInvoke(() =>
+        {
+            _transferWindow ??= new TransferWindow(() => _host?.Clipboard.CancelTransfer());
+            _transferWindow.Update(transfer);
+        });
+    }
+
+    /// <summary>
+    /// "Lock all PCs together": the others lock too when it's the user who locked this one, here. Not when Windows locks it
+    /// after a while without use or because it's going to sleep, or when it's locked from another PC: that one is in use.
+    /// </summary>
+    private async Task LockOthersAsync()
+    {
+        var byUser = WindowsInfo.IdleTime < TimeSpan.FromSeconds(10) && _host is { } host && host.Engine.ControlledBy == Guid.Empty;
+        var locked = Environment.TickCount64;
+        await Task.Delay(1500); // sleep, if that's the reason, starts just after locking
+        if (_host is { } running && Environment.TickCount64 - locked < 5_000)
+        {
+            running.OnLocked(byUser && !running.Peers.IsGoingToSleep);
+        }
+    }
+
     private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
     {
         // Locking the PC: bring the pointer home so input isn't left going to another PC.
@@ -400,6 +468,11 @@ public partial class App : Application
         {
             var locked = e.Reason == SessionSwitchReason.SessionLock;
             var helper = _lockScreen?.IsConnected == true ? "through the input helper" : "but the input helper isn't connected";
+            if (locked)
+            {
+                _ = LockOthersAsync();
+            }
+
             Log.Info(locked ? $"This PC is locked: input from other PCs goes to the lock screen, {helper}" : "This PC is unlocked");
         }
     }

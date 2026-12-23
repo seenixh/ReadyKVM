@@ -127,7 +127,7 @@ internal sealed class PortalCapture : ICaptureBackend
     /// The barriers for the edges that lead to other PCs: along each screen edge with no screen beyond it, clear of
     /// the corners when switching there is blocked. Ids count from 1.
     /// </summary>
-    internal static List<Barrier> PlaceBarriers(IReadOnlyList<ScreenRect> zones, IEnumerable<Edge> edges, bool blockCorners)
+    internal static List<Barrier> PlaceBarriers(IReadOnlyList<ScreenRect> zones, IEnumerable<Edge> edges, bool blockCorners, int corner = EdgeStrips.CornerMargin)
     {
         var barriers = new List<Barrier>();
         var wanted = edges.Distinct().Order().ToList();
@@ -141,7 +141,7 @@ internal sealed class PortalCapture : ICaptureBackend
                 }
 
                 var length = edge is Edge.Top or Edge.Bottom ? zone.Width : zone.Height;
-                var margin = EdgeStrips.Margin(length, blockCorners);
+                var margin = EdgeStrips.Margin(length, blockCorners, corner);
                 var id = (uint)barriers.Count + 1;
                 var position = edge switch
                 {
@@ -394,7 +394,7 @@ internal sealed class PortalCapture : ICaptureBackend
 
         try
         {
-            var wanted = _wanted ? PlaceBarriers(_zones.Zones, _context.LinkedEdges(), _context.BlockCorners()) : [];
+            var wanted = _wanted ? PlaceBarriers(_zones.Zones, _context.LinkedEdges(), _context.BlockCorners(), _context.CornerPixels()) : [];
             if (wanted.Count == 0)
             {
                 if (_portalEnabled)

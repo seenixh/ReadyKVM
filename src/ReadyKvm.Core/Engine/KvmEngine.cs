@@ -29,7 +29,6 @@ namespace ReadyKvm.Core.Engine;
 /// </summary>
 public sealed class KvmEngine : IDisposable
 {
-    private const int CornerGuardPixels = 24;
     private const long SwitchDebounceMs = 120;
     private const int HomeInset = 48;
 
@@ -42,8 +41,28 @@ public sealed class KvmEngine : IDisposable
     /// </summary>
     private const long EntryGuardMs = 400;
 
-    /// <summary>How often the log may say the same reason for holding the pointer at an edge with a PC beyond it.</summary>
+    /// <summary>
+    /// Edge resistance: how far the mouse must be pushed against the edge, or how long. Whichever comes first is enough,
+    /// so a push that goes on always gets through, however slow it is.
+    /// </summary>
+    private const int LightPushPixels = 16, FirmPushPixels = 60;
+    private const long LightPushMs = 120, FirmPushMs = 350;
+
+    /// <summary>Pushes against the same edge with less than this between them are one push.</summary>
+    private const long PushGapMs = 500;
+
+    /// <summary>A push towards a sleeping PC wakes it when it's this far and this long: more than bumping into the edge.</summary>
+    private const int WakePushPixels = 150;
+    private const long WakePushMs = 400;
+
+    /// <summary>The user hears this often that the same PC is being woken.</summary>
+    private const long WakeNoticeMs = 60_000;
+
+    /// <summary>Holding the pointer at an edge with a PC beyond it counts as once within this time...</summary>
     private const long HeldAtEdgeLogMs = 10_000;
+
+    /// <summary>...and the log says the same reason this often, with how many times it was.</summary>
+    private static readonly TimeSpan HeldAtEdgeRepeat = TimeSpan.FromMinutes(30);
 
     /// <summary>Physical movement needed (within a short window) before a controlled PC takes control back.</summary>
     private const int ReclaimMovePixels = 16;
@@ -81,6 +100,14 @@ public sealed class KvmEngine : IDisposable
     private bool _suspended;
     private string? _suspendReason;
     private long _lastSwitchTicks;
+    private Edge? _pushEdge;
+    private Guid _pushOn;
+    private long _pushStartTicks;
+    private long _pushLastTicks;
+    private int _pushPixels;
+    private Guid _wokenPc;
+    private long _wokenTicks;
+    private long _wokenCallTicks;
     private string? _heldAtEdgeReason;
     private long _heldAtEdgeTicks;
     private bool _ctrlDown;
@@ -119,6 +146,9 @@ public sealed class KvmEngine : IDisposable
 
     /// <summary>The pause hotkey was pressed.</summary>
     public event Action? PauseToggleRequested;
+
+    /// <summary>What a PC in the layout is called that isn't connected or on the network (null if that isn't known).</summary>
+    public Func<Guid, string?> LayoutName { get; init; } = _ => null;
 
     /// <summary>The PC currently receiving this PC's keyboard and mouse (this PC's own id when local).</summary>
     public Guid ActiveMachine
@@ -598,13 +628,15 @@ public sealed class KvmEngine : IDisposable
 
                 var move = CursorGeometry.Move(_localMonitors, current, dx, dy);
                 _lastLocal = move.Position;
-                UpdateEntryGuard(ScreenRect.Union(_localMonitors), move.Position);
+                var localBounds = ScreenRect.Union(_localMonitors);
+                UpdateEntryGuard(localBounds, move.Position);
+                TrackPush(_localId, localBounds, current, dx, dy, move);
                 if (_suspended || move.Exit is not Edge edge || Debounced() || IsEntryGuarded(edge))
                 {
                     return false;
                 }
 
-                if (_settings().BlockCornerSwitching && CursorGeometry.IsNearCorner(_localMonitors, move.Position, edge, CornerGuardPixels))
+                if (_settings().BlockCornerSwitching && CursorGeometry.IsNearCorner(_localMonitors, move.Position, edge, _settings().CornerPixels))
                 {
                     if (_layout().Neighbor(_localId, edge) is Guid beyond && beyond != _localId)
                     {
@@ -626,7 +658,12 @@ public sealed class KvmEngine : IDisposable
                     return false;
                 }
 
-                var entry = CursorGeometry.MapEntry(edge, ScreenRect.Union(_localMonitors), move.Position, targetMonitors);
+                if (_hook.SeesEveryMove && IsResisted())
+                {
+                    return false;
+                }
+
+                var entry = CursorGeometry.MapEntry(edge, localBounds, move.Position, targetMonitors);
                 _homePoint = move.Position;
                 SwitchLocked(target, entry, edge);
                 return true;
@@ -703,12 +740,13 @@ public sealed class KvmEngine : IDisposable
                 var result = CursorGeometry.Move(peer.Monitors, _remotePos, dx, dy);
                 var remoteBounds = ScreenRect.Union(peer.Monitors);
                 UpdateEntryGuard(remoteBounds, result.Position);
+                TrackPush(_active, remoteBounds, _remotePos, dx, dy, result);
                 if (result.Exit is Edge edge && !Debounced() && !IsEntryGuarded(edge))
                 {
                     if (_layout().Neighbor(_active, edge, IsRoutableLocked) is Guid target && target != _active)
                     {
                         var targetMonitors = MonitorsOf(target);
-                        if (targetMonitors.Count > 0)
+                        if (targetMonitors.Count > 0 && !IsResisted())
                         {
                             var entry = CursorGeometry.MapEntry(edge, remoteBounds, result.Position, targetMonitors);
                             SwitchLocked(target, entry, edge);
@@ -778,6 +816,7 @@ public sealed class KvmEngine : IDisposable
         var previous = _active;
         _lastSwitchTicks = Environment.TickCount64;
         _entryEdge = via is Edge exit ? CursorGeometry.Opposite(exit) : null;
+        _pushEdge = null;
 
         // Holding the left button while crossing may mean files are being dragged: ask the source to check.
         var leftHeld = _buttonOwner.TryGetValue(MouseButton.Left, out var leftOwner) && leftOwner == previous;
@@ -832,6 +871,7 @@ public sealed class KvmEngine : IDisposable
         {
             _remotePos = entry;
             _peers.Send(target, new ActivateMessage(entry.X, entry.Y));
+            _peers.NudgeAwake(target); // (only if it said it was going to sleep)
         }
 
         Log.Info($"Pointer -> {NameOf(target)}");
@@ -896,6 +936,85 @@ public sealed class KvmEngine : IDisposable
     private bool IsEntryGuarded(Edge exit) =>
         _entryEdge == exit && Environment.TickCount64 - _lastSwitchTicks < EntryGuardMs;
 
+    /// <summary>Keeps count of how far and how long the pointer is being pushed against an edge.</summary>
+    private void TrackPush(Guid on, ScreenRect bounds, ScreenPoint from, int dx, int dy, MoveResult move)
+    {
+        if (move.Exit is not Edge edge)
+        {
+            if (_pushEdge is Edge pushed && (_pushOn != on || CursorGeometry.DistanceFromEdge(bounds, move.Position, pushed) > EntryGuardPixels))
+            {
+                _pushEdge = null; // it moved away from the edge
+            }
+
+            return;
+        }
+
+        var now = Environment.TickCount64;
+        if (_pushEdge != edge || _pushOn != on || now - _pushLastTicks > PushGapMs)
+        {
+            _pushEdge = edge;
+            _pushOn = on;
+            _pushStartTicks = now;
+            _pushPixels = 0;
+        }
+
+        _pushLastTicks = now;
+        _pushPixels += edge is Edge.Left or Edge.Right
+            ? Math.Abs(from.X + dx - move.Position.X)
+            : Math.Abs(from.Y + dy - move.Position.Y);
+    }
+
+    /// <summary>
+    /// "Edge resistance" is on, and the pointer only touched the edge so far. Never for long: see <see cref="LightPushMs"/>.
+    /// </summary>
+    private bool IsResisted()
+    {
+        var (pixels, time) = _settings().EdgeResistance switch
+        {
+            EdgeResistance.Light => (LightPushPixels, LightPushMs),
+            EdgeResistance.Firm => (FirmPushPixels, FirmPushMs),
+            _ => (0, 0),
+        };
+        return _pushPixels < pixels && Environment.TickCount64 - _pushStartTicks < time;
+    }
+
+    /// <summary>The pointer is pushed towards a PC that sleeps: wake it, once the push is clearly meant.</summary>
+    private void WakeByPushLocked(Guid beyond)
+    {
+        if (_pushPixels >= WakePushPixels && Environment.TickCount64 - _pushStartTicks >= WakePushMs && _settings().WakeSleepingPcs
+            && _peers.Get(beyond) is { Asleep: true })
+        {
+            WakeLocked(beyond, askedFor: false);
+        }
+    }
+
+    private void WakeLocked(Guid id, bool askedFor)
+    {
+        if (!_peers.CanWake(id))
+        {
+            return;
+        }
+
+        var now = Environment.TickCount64;
+        var tell = _wokenPc != id || now - _wokenTicks > WakeNoticeMs;
+        if (!askedFor && !tell && now - _wokenCallTicks < 5_000)
+        {
+            return; // a push goes on for many movements
+        }
+
+        _wokenPc = id;
+        _wokenTicks = tell ? now : _wokenTicks;
+        _wokenCallTicks = now;
+        var name = NameOf(id);
+        ThreadPool.QueueUserWorkItem(_ => Raise(() =>
+        {
+            if (_peers.Wake(id) && tell)
+            {
+                _ui.Notify($"Waking {name}", "It takes a few seconds. Then move the pointer there again.");
+            }
+        }, "waking a PC"));
+    }
+
     /// <summary>A PC lies beyond this edge in the layout, but the pointer can't go there: the log says why.</summary>
     private void NoteUnreachableNeighborLocked(Guid from, Edge edge)
     {
@@ -904,8 +1023,11 @@ public sealed class KvmEngine : IDisposable
             return; // nothing beyond this edge: pushing against it is just the end of the screen
         }
 
+        WakeByPushLocked(beyond);
+
         var peer = beyond == _localId ? null : _peers.Get(beyond);
         var why = beyond == _localId ? "sharing is paused on this PC"
+            : peer is { IsConnected: false, Asleep: true } ? $"{NameOf(beyond)} is asleep"
             : peer is not { IsConnected: true } ? $"{NameOf(beyond)} isn't connected"
             : peer.Suspended ? $"{NameOf(beyond)} has paused sharing"
             : peer.Monitors.Count == 0 ? $"{NameOf(beyond)} hasn't said what screens it has"
@@ -924,7 +1046,7 @@ public sealed class KvmEngine : IDisposable
 
         _heldAtEdgeReason = reason;
         _heldAtEdgeTicks = now;
-        Log.Info($"Pointer held at the edge: {reason}");
+        Log.InfoRepeating($"held at edge {reason}", $"Pointer held at the edge: {reason}", HeldAtEdgeRepeat);
     }
 
     private void ReturnHomeLocked(bool sendDeactivate)
@@ -941,6 +1063,7 @@ public sealed class KvmEngine : IDisposable
 
         _active = _localId;
         _entryEdge = null;
+        _pushEdge = null;
         _pointerHidden = false;
         _ui.HideCursorHider();
         var home = InsetFromEdges(_homePoint);
@@ -968,6 +1091,7 @@ public sealed class KvmEngine : IDisposable
 
         if (!IsRoutableLocked(machine))
         {
+            WakeLocked(machine, askedFor: true);
             return;
         }
 
@@ -1170,7 +1294,8 @@ public sealed class KvmEngine : IDisposable
         if (files.Count > 0)
         {
             manifest = _files.RegisterOffer(dragId, files);
-            Log.Info($"Files dragged off this PC: {manifest.Describe()}");
+            Log.Info($"Files dragged off this PC: {manifest.Summary}");
+            TellAboutSkipped(manifest.Skipped, manifest.Entries.Count > 0);
         }
 
         _peers.Send(controller, new DragProbeResultMessage(dragId, manifest));
@@ -1233,6 +1358,7 @@ public sealed class KvmEngine : IDisposable
     private void OfferDraggedFiles(Guid dragId, IReadOnlyList<string> files)
     {
         var manifest = _files.RegisterOffer(dragId, files);
+        TellAboutSkipped(manifest.Skipped, manifest.Entries.Count > 0);
         if (manifest.Entries.Count == 0)
         {
             return;
@@ -1245,7 +1371,7 @@ public sealed class KvmEngine : IDisposable
             return;
         }
 
-        Log.Info($"Files dragged off this PC: {manifest.Describe()}");
+        Log.Info($"Files dragged off this PC: {manifest.Summary}");
         DeliverDragEnter(dragId, _localId, manifest);
     }
 
@@ -1293,7 +1419,7 @@ public sealed class KvmEngine : IDisposable
             _incoming = drag;
         }
 
-        Log.Info($"Receiving dragged files from {drag.SourceName}: {manifest.Describe()}");
+        Log.Info($"Receiving dragged files from {drag.SourceName}: {manifest.Summary}");
         _ui.ShowIncomingDrag(drag);
         _ = Task.Run(async () =>
         {
@@ -1302,6 +1428,7 @@ public sealed class KvmEngine : IDisposable
                 var result = await _files.DownloadAsync(
                     sourceId, dragId, manifest.TotalBytes, staging, new InlineProgress(drag.SetProgress), CancellationToken.None).ConfigureAwait(false);
                 drag.SetReady(result.TopLevelPaths);
+                TellAboutSkipped(result.Skipped, result.TopLevelPaths.Count > 0);
                 if (drag.ButtonReleased)
                 {
                     SaveIncomingDrag(drag);
@@ -1333,14 +1460,7 @@ public sealed class KvmEngine : IDisposable
             foreach (var path in drag.Paths)
             {
                 var destination = UniquePath(Path.Combine(folder, Path.GetFileName(path)));
-                if (Directory.Exists(path))
-                {
-                    Directory.Move(path, destination);
-                }
-                else
-                {
-                    File.Move(path, destination);
-                }
+                MoveInto(path, destination);
 
                 saved.Add(destination);
             }
@@ -1352,9 +1472,52 @@ public sealed class KvmEngine : IDisposable
         {
             drag.SetFailed(ex.Message);
             Log.Error("Saving dropped files failed", ex);
+            _ui.Notify("Files weren't saved", $"{drag.Files.Describe()} from {drag.SourceName} couldn't be saved: {ex.Message}");
         }
 
         ClearIncoming(drag);
+    }
+
+    /// <summary>Moves a received file or folder. A folder can't be moved to another drive in one go: it's copied there.</summary>
+    private static void MoveInto(string path, string destination)
+    {
+        if (!Directory.Exists(path))
+        {
+            File.Move(path, destination);
+            return;
+        }
+
+        try
+        {
+            Directory.Move(path, destination);
+        }
+        catch (IOException) when (!Directory.Exists(destination))
+        {
+            CopyDirectory(path, destination);
+            FileTransferService.TryDeleteDirectory(path);
+        }
+    }
+
+    private static void CopyDirectory(string from, string to)
+    {
+        Directory.CreateDirectory(to);
+        foreach (var file in Directory.EnumerateFiles(from))
+        {
+            File.Copy(file, Path.Combine(to, Path.GetFileName(file)));
+        }
+
+        foreach (var folder in Directory.EnumerateDirectories(from))
+        {
+            CopyDirectory(folder, Path.Combine(to, Path.GetFileName(folder)));
+        }
+    }
+
+    private void TellAboutSkipped(IReadOnlyList<string> skipped, bool othersCopied)
+    {
+        if (skipped.Count > 0)
+        {
+            _ui.Notify("Some files weren't copied", FileTransferService.DescribeSkipped(skipped, othersCopied));
+        }
     }
 
     private void ClearIncoming(IncomingDrag drag)
@@ -1377,7 +1540,7 @@ public sealed class KvmEngine : IDisposable
     private IReadOnlyList<ScreenRect> MonitorsOf(Guid id) =>
         id == _localId ? _localMonitors : _peers.Get(id)?.Monitors ?? Array.Empty<ScreenRect>();
 
-    private string NameOf(Guid id) => id == _localId ? "this PC" : _peers.Get(id)?.Name ?? "another PC";
+    private string NameOf(Guid id) => id == _localId ? "this PC" : _peers.Get(id)?.Name ?? LayoutName(id) ?? "another PC";
 
     private ScreenPoint InsetFromEdges(ScreenPoint point)
     {

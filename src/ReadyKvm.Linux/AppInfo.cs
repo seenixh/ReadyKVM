@@ -109,6 +109,8 @@ internal static class AppInfo
         PeerState.Disconnected => "disconnected until you reconnect",
         PeerState.Connected when peer.Suspended => $"connected, paused ({peer.SuspendReason ?? "paused"})",
         PeerState.Connected => $"connected ({peer.Address})",
+        PeerState.Unreachable or PeerState.Available or PeerState.Connecting when peer.IsWaking => "waking it up",
+        PeerState.Unreachable or PeerState.Available or PeerState.Connecting when peer.Asleep => "asleep",
         PeerState.Connecting => "connecting",
         PeerState.KeyMismatch => "uses a different security key",
         PeerState.Unreachable => "can't be reached",

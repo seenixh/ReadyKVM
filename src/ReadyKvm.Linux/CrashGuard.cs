@@ -25,6 +25,11 @@ internal static class CrashGuard
         if (Interlocked.Exchange(ref _installed, 1) == 0)
         {
             AppDomain.CurrentDomain.UnhandledException += (_, e) => Handle(e.ExceptionObject as Exception, Stopping, Environment.Exit);
+            TaskScheduler.UnobservedTaskException += (_, e) =>
+            {
+                Log.Error("Something in the background failed", e.Exception);
+                e.SetObserved();
+            };
         }
     }
 

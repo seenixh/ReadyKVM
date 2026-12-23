@@ -235,6 +235,8 @@
                             ToolTip.Tip="Both PCs stay disconnected until one of them reconnects" />
                     <Button Content="Reconnect" Command="{Binding ReconnectCommand}" IsVisible="{Binding Disconnected}"
                             ToolTip.Tip="Connect to this PC again" />
+                    <Button Content="Wake" Command="{Binding WakeCommand}" IsVisible="{Binding CanWake}"
+                            ToolTip.Tip="Wake this PC if it's asleep. Its network adapter must allow it (Wake-on-LAN)." />
                     <Button Content="Forget" Command="{Binding AskForgetCommand}" IsVisible="{Binding ShowForget}" />
                   </StackPanel>
                 </Grid>

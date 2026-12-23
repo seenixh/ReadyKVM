@@ -34,6 +34,25 @@ public sealed class KnownPeer
 
     /// <summary>With <see cref="Disconnected"/>: it was the other PC's user who disconnected.</summary>
     public bool DisconnectedThere { get; set; }
+
+    /// <summary>It used trusted-network pairing when it was last connected: how to connect before it announces itself.</summary>
+    public bool Trusted { get; set; }
+
+    /// <summary>The hardware addresses of its network adapters (hex), to wake it when it sleeps.</summary>
+    public List<string> WakeAddresses { get; set; } = new();
+}
+
+/// <summary>How hard the pointer has to be pushed against the edge of a screen to move on to the next PC.</summary>
+public enum EdgeResistance
+{
+    /// <summary>Touching the edge is enough.</summary>
+    Off,
+
+    /// <summary>A touch doesn't cross; an ordinary push does.</summary>
+    Light,
+
+    /// <summary>Takes a firm push.</summary>
+    Firm,
 }
 
 /// <summary>A PC allowed to connect without asking, pinned to its identity key.</summary>
@@ -101,6 +120,8 @@ public sealed class AppSettings
         Converters = { new JsonStringEnumConverter() },
     };
 
+    public const int DefaultCornerPixels = 24;
+
     public int SchemaVersion { get; set; } = 2;
 
     public Guid MachineId { get; set; } = Guid.NewGuid();
@@ -137,6 +158,9 @@ public sealed class AppSettings
 
     public LayoutState Layout { get; set; } = new();
 
+    /// <summary>What the PCs in the layout are called that this PC itself was never connected to (other PCs said so).</summary>
+    public Dictionary<Guid, string> LayoutNames { get; set; } = new();
+
     // Sharing
     public bool ShareClipboard { get; set; } = true;
 
@@ -147,6 +171,9 @@ public sealed class AppSettings
     public bool ShareClipboardFiles { get; set; } = true;
 
     public int MaxClipboardFilesMb { get; set; } = 500;
+
+    /// <summary>Copies marked as private (password managers mark theirs) stay on the PC they're made on.</summary>
+    public bool KeepPrivateCopies { get; set; } = true;
 
     public bool DragDropEnabled { get; set; } = true;
 
@@ -167,6 +194,17 @@ public sealed class AppSettings
     public bool HotkeysEnabled { get; set; } = true;
 
     public bool BlockCornerSwitching { get; set; } = true;
+
+    /// <summary>How far from the corner of a screen <see cref="BlockCornerSwitching"/> reaches.</summary>
+    public int CornerPixels { get; set; } = DefaultCornerPixels;
+
+    public EdgeResistance EdgeResistance { get; set; } = EdgeResistance.Light;
+
+    /// <summary>Pushing the pointer against the edge towards a sleeping PC wakes that PC.</summary>
+    public bool WakeSleepingPcs { get; set; } = true;
+
+    /// <summary>When the user locks this PC, the others lock too (and the other way round).</summary>
+    public bool LockTogether { get; set; } = true;
 
     /// <summary>
     /// Linux: use this PC's own mouse and keyboard to control other PCs (Windows always does). Off, other PCs can

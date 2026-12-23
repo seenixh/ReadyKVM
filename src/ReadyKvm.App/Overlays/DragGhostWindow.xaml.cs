@@ -60,7 +60,7 @@ public partial class DragGhostWindow : OverlayWindow
         switch (_drag.State)
         {
             case IncomingDragState.Transferring:
-                DetailText.Text = $"From {_drag.SourceName} · {_drag.Progress:P0} of {FormatSize(files.TotalBytes)}";
+                DetailText.Text = $"From {_drag.SourceName} · {_drag.Progress:P0} of {FileSize.Format(files.TotalBytes)}";
                 break;
             case IncomingDragState.Ready:
                 DetailText.Text = $"From {_drag.SourceName} · ready to drop";
@@ -170,12 +170,4 @@ public partial class DragGhostWindow : OverlayWindow
         _follow.Stop();
         Close();
     }
-
-    private static string FormatSize(long bytes) => bytes switch
-    {
-        < 1024 => $"{bytes} B",
-        < 1024 * 1024 => $"{bytes / 1024.0:0.#} KB",
-        < 1024L * 1024 * 1024 => $"{bytes / 1048576.0:0.#} MB",
-        _ => $"{bytes / 1073741824.0:0.##} GB",
-    };
 }

@@ -19,6 +19,9 @@ internal sealed partial class LinuxClipboard : IClipboardPlatform, IDisposable
     private const string GnomeCopiedFiles = "x-special/gnome-copied-files";
     private const string Png = "image/png";
 
+    /// <summary>How password managers mark a copy that shouldn't be passed on: this format, holding "secret".</summary>
+    private const string PasswordHint = "x-kde-passwordManagerHint";
+
     /// <summary>The names text is offered under, the usual one first (the last three for apps running through Xwayland).</summary>
     private static readonly string[] TextTypes = ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING", "TEXT"];
 
@@ -105,7 +108,13 @@ internal sealed partial class LinuxClipboard : IClipboardPlatform, IDisposable
             png = await _backend.ReadAsync(Png).ConfigureAwait(false);
         }
 
-        return new ClipboardContent(string.IsNullOrEmpty(text) ? null : text, null, null, png is { Length: > 0 } ? png : null, null);
+        var isPrivate = types.Contains(PasswordHint)
+            && await _backend.ReadAsync(PasswordHint).ConfigureAwait(false) is { } hint
+            && Encoding.UTF8.GetString(hint).Trim('\0', ' ', '\n') == "secret";
+        return new ClipboardContent(string.IsNullOrEmpty(text) ? null : text, null, null, png is { Length: > 0 } ? png : null, null)
+        {
+            IsPrivate = isPrivate,
+        };
     }
 
     public async Task WriteAsync(ClipboardContent content)

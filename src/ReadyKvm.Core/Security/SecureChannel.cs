@@ -195,6 +195,7 @@ public sealed class SecureChannel : IDisposable
 
             remoteId = r.Guid();
             remoteName = r.RequiredString();
+            Diagnostics.LogPrivacy.AddPc(remoteName);
             remoteKey = r.RequiredBytes();
             _ = r.Raw(32);
             remoteIdentity = ReadIdentityKey(r);
@@ -274,6 +275,7 @@ public sealed class SecureChannel : IDisposable
             mode = (AuthMode)r.U8();
             remoteId = r.Guid();
             remoteName = r.RequiredString();
+            Diagnostics.LogPrivacy.AddPc(remoteName);
             remoteKey = r.RequiredBytes();
             _ = r.Raw(32);
             remoteIdentity = ReadIdentityKey(r);

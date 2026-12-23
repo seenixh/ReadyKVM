@@ -48,6 +48,12 @@ public sealed class SharingViewModel : ObservableObject
         set => _host.Settings.Update(s => s.ShareClipboardFiles = value);
     }
 
+    public bool KeepPrivateCopies
+    {
+        get => S.KeepPrivateCopies;
+        set => _host.Settings.Update(s => s.KeepPrivateCopies = value);
+    }
+
     public int MaxClipboardFilesMb
     {
         get => S.MaxClipboardFilesMb;

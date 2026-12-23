@@ -38,6 +38,10 @@ internal sealed class MainViewModel : ViewModel
         Sharing = new SharingViewModel(this);
         Security = new SecurityViewModel(this);
         Settings = new SettingsViewModel(this);
+        if (Settings.HasOutcome)
+        {
+            _page = GuiPage.Settings; // opened again by an update: say how it went
+        }
     }
 
     public IDesktop Desktop { get; }
@@ -137,7 +141,7 @@ internal sealed class MainViewModel : ViewModel
     public string PauseText => Paused ? "Resume" : "Pause";
 
     /// <summary>"Version 0.6.1 is available", when the service or the Settings page found one.</summary>
-    public string? UpdateHint => (Settings.FoundVersion ?? _status?.UpdateAvailable) is { } version ? $"Version {version} is available" : null;
+    public string? UpdateHint => (Settings.NewVersion ?? _status?.UpdateAvailable) is { } version && !Settings.IsSkipped(version) ? $"Version {version} is available" : null;
 
     public bool HasUpdateHint => UpdateHint is not null && !Settings.Installed;
 
@@ -187,6 +191,14 @@ internal sealed class MainViewModel : ViewModel
             _refreshing = false;
         }
     }
+
+    /// <summary>The service's status now, without showing it (from any thread).</summary>
+    public async Task<ServiceStatus?> AskStatusAsync() =>
+        (await _link.SendAsync(new ControlRequest(ControlCommand.Status)).ConfigureAwait(false))?.Status;
+
+    /// <summary>What the service says about itself for a report, or null if it isn't running.</summary>
+    public async Task<IReadOnlyList<string>?> AskReportAsync() =>
+        (await _link.SendAsync(new ControlRequest(ControlCommand.Report)))?.Report;
 
     /// <summary>Sends a change; true if the service made it. Otherwise the reason is shown.</summary>
     public async Task<bool> SendAsync(ControlRequest request)
@@ -351,6 +363,11 @@ internal sealed class MainViewModel : ViewModel
         if (s.NetworkProblem is not null)
         {
             return ("Network problem", "Ready KVM can't use the network. Devices says why.", Tone.Bad);
+        }
+
+        if (s.Transfer is { } transfer)
+        {
+            return ("Copying files", $"{transfer.Text}.", Tone.Good);
         }
 
         if (s.ControlledBy is { } controller)

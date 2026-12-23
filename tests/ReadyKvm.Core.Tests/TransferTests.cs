@@ -92,6 +92,159 @@ public sealed class TransferTests : IDisposable
     }
 
     [Fact]
+    public async Task A_folder_that_cannot_be_read_does_not_stop_the_rest()
+    {
+        // Regression: everything after the first folder that couldn't be read was silently left out.
+        var folder = Path.Combine(_root, "Project");
+        foreach (var name in new[] { "a", "locked", "z" })
+        {
+            Directory.CreateDirectory(Path.Combine(folder, name));
+            await File.WriteAllTextAsync(Path.Combine(folder, name, "file.txt"), name);
+        }
+
+        var (sender, receiver, senderId) = CreatePair();
+        var offerId = Guid.NewGuid();
+        FileManifest manifest;
+        using (Deny(Path.Combine(folder, "locked")))
+        {
+            manifest = sender.RegisterOffer(offerId, [folder]);
+        }
+
+        Assert.Equal(["Project/a/file.txt", "Project/z/file.txt"], manifest.Entries.Select(e => e.RelativePath).Order());
+        Assert.Equal(["Project/locked"], manifest.Skipped);
+        Assert.Equal("Project/locked couldn't be read, so it was left out. The rest was copied.", FileTransferService.DescribeSkipped(manifest.Skipped, othersCopied: true));
+        Assert.Equal("Project/locked couldn't be read, so nothing was copied.", FileTransferService.DescribeSkipped(manifest.Skipped, othersCopied: false));
+        Assert.Equal("4 files or folders couldn't be read, so nothing was copied: a, b, c and 1 more.", FileTransferService.DescribeSkipped(["a", "b", "c", "d"], othersCopied: false));
+
+        var destination = Path.Combine(_root, "received");
+        await receiver.DownloadAsync(senderId, offerId, manifest.TotalBytes, destination, null, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal("z", await File.ReadAllTextAsync(Path.Combine(destination, "Project", "z", "file.txt")));
+    }
+
+    [Fact]
+    public async Task A_file_in_use_is_left_out_and_reported_and_the_others_arrive()
+    {
+        var folder = Path.Combine(_root, "Project");
+        Directory.CreateDirectory(folder);
+        foreach (var name in new[] { "a.txt", "busy.txt", "z.txt" })
+        {
+            await File.WriteAllTextAsync(Path.Combine(folder, name), name);
+        }
+
+        var (sender, receiver, senderId) = CreatePair();
+        var offerId = Guid.NewGuid();
+        var manifest = sender.RegisterOffer(offerId, [folder]);
+        using var busy = new FileStream(Path.Combine(folder, "busy.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+
+        var destination = Path.Combine(_root, "received");
+        var result = await receiver.DownloadAsync(senderId, offerId, manifest.TotalBytes, destination, null, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(["Project/busy.txt"], result.Skipped);
+        Assert.Equal(["a.txt", "z.txt"], Directory.GetFiles(Path.Combine(destination, "Project")).Select(f => Path.GetFileName(f)!).Order());
+    }
+
+    [Fact]
+    public async Task Received_files_keep_their_dates()
+    {
+        var file = Path.Combine(_root, "photo.jpg");
+        await File.WriteAllTextAsync(file, "picture");
+        var taken = new DateTime(2019, 7, 4, 12, 30, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(file, taken);
+
+        var (sender, receiver, senderId) = CreatePair();
+        var offerId = Guid.NewGuid();
+        var manifest = sender.RegisterOffer(offerId, [file]);
+        var destination = Path.Combine(_root, "received");
+        await receiver.DownloadAsync(senderId, offerId, manifest.TotalBytes, destination, null, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(taken, File.GetLastWriteTimeUtc(Path.Combine(destination, "photo.jpg")));
+    }
+
+    [Fact]
+    public async Task Canceling_a_download_closes_its_file_at_once()
+    {
+        var file = Path.Combine(_root, "big.bin");
+        await File.WriteAllBytesAsync(file, new byte[40_000_000]);
+        var (sender, receiver, senderId) = CreatePair();
+        var offerId = Guid.NewGuid();
+        var manifest = sender.RegisterOffer(offerId, [file]);
+        var destination = Path.Combine(_root, "received");
+        using var cancel = new CancellationTokenSource();
+        var download = receiver.DownloadAsync(
+            senderId, offerId, manifest.TotalBytes, destination, new SyncProgress(_ => cancel.Cancel()), cancel.Token);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.False(receiver.IsBusy);
+        Directory.Delete(destination, recursive: true); // nothing holds on to it
+    }
+
+    [Fact]
+    public async Task Only_the_receiving_PC_can_cancel_sending()
+    {
+        var file = Path.Combine(_root, "file.bin");
+        await File.WriteAllBytesAsync(file, new byte[3_000_000]);
+        var receiver = Guid.NewGuid();
+        var transfer = Guid.NewGuid();
+        var sent = new System.Collections.Concurrent.ConcurrentQueue<IMessage>();
+        FileTransferService sender = null!;
+        sender = new FileTransferService((_, m) => true, async (_, m, ct) =>
+        {
+            sent.Enqueue(m);
+            sender.HandleMessage(Guid.NewGuid(), new FileCancelMessage(transfer)); // someone else's
+            await Task.Yield();
+            ct.ThrowIfCancellationRequested();
+            return true;
+        });
+        var offer = Guid.NewGuid();
+        sender.RegisterOffer(offer, [file]);
+        sender.HandleMessage(receiver, new FileRequestMessage(transfer, offer));
+        for (var i = 0; i < 500 && !sent.OfType<FileDoneMessage>().Any(); i++)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.Single(sent.OfType<FileDoneMessage>());
+    }
+
+    [Fact]
+    public void File_messages_still_work_with_older_versions()
+    {
+        // 0.9.0 and older: no date in a header, no list of skipped files, no "takes partial" in a request.
+        var id = Guid.NewGuid();
+        var header = new PacketWriter().U8((byte)MessageType.FileHeader).Guid(id).I32(1).String("a.txt").I64(5).Bool(false).ToArray();
+        Assert.Equal(new FileHeaderMessage(id, 1, "a.txt", 5, false), MessageCodec.Decode(header));
+        Assert.Equal(header, MessageCodec.Encode(new FileHeaderMessage(id, 1, "a.txt", 5, false, 1234))[..^8]);
+
+        var request = new PacketWriter().U8((byte)MessageType.FileRequest).Guid(id).Guid(id).ToArray();
+        Assert.False(Assert.IsType<FileRequestMessage>(MessageCodec.Decode(request)).TakesPartial);
+
+        var done = new PacketWriter().U8((byte)MessageType.FileDone).Guid(id).ToArray();
+        Assert.Null(Assert.IsType<FileDoneMessage>(MessageCodec.Decode(done)).Skipped);
+        Assert.Equal(done, MessageCodec.Encode(new FileDoneMessage(id, []))); // nothing skipped: exactly as before
+    }
+
+    /// <summary>Takes away this user's right to list a folder until disposed.</summary>
+    private static IDisposable Deny(string folder)
+    {
+        var info = new DirectoryInfo(folder);
+        var rule = new System.Security.AccessControl.FileSystemAccessRule(
+            System.Security.Principal.WindowsIdentity.GetCurrent().User!,
+            System.Security.AccessControl.FileSystemRights.ListDirectory,
+            System.Security.AccessControl.AccessControlType.Deny);
+        var security = info.GetAccessControl();
+        security.AddAccessRule(rule);
+        info.SetAccessControl(security);
+        return new Undo(() =>
+        {
+            var now = info.GetAccessControl();
+            now.RemoveAccessRule(rule);
+            info.SetAccessControl(now);
+        });
+    }
+
+    private sealed class Undo(Action undo) : IDisposable
+    {
+        public void Dispose() => undo();
+    }
+
+    [Fact]
     public async Task Unknown_offer_fails_cleanly()
     {
         var (_, receiver, senderId) = CreatePair();

@@ -40,6 +40,31 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
 {
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(8);
     private static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(20);
+
+    /// <summary>
+    /// Connections waiting to be accepted. A sleeping PC's system goes on taking them, so without a limit the attempts
+    /// of a whole night are waiting when it wakes, all of them long given up by the other PC.
+    /// </summary>
+    private const int ListenBacklog = 16;
+
+    /// <summary>Handshakes going on at once: in all, and with one address. (One that hangs gives up after 8 seconds.)</summary>
+    private const int MaxHandshakes = 24, MaxHandshakesPerAddress = 6;
+
+    /// <summary>How long a paired PC may take to announce itself after this one starts, before this PC tries without.</summary>
+    private const long FirstAnnouncementMs = 7_000;
+
+    /// <summary>A PC heard from after being quiet this long has just come back (it woke up, or was started).</summary>
+    private static readonly TimeSpan QuietFor = TimeSpan.FromSeconds(10);
+
+    /// <summary>How long a PC may take to connect after a wake-up call, with an attempt every two seconds.</summary>
+    private const long WakingMs = 60_000;
+
+    /// <summary>How long "going to sleep" holds if the system never says the PC woke up (then it didn't sleep).</summary>
+    private const long SleepingMs = 30_000;
+
+    /// <summary>The same problem with the same PC is logged this often, with how many times it happened.</summary>
+    private static readonly TimeSpan RepeatEvery = TimeSpan.FromHours(1);
+
     private const string ApprovedHere = "Approved on this PC";
     private const string PairedWithKey = "Paired with the security key";
 
@@ -57,9 +82,13 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
     /// <summary>PCs this PC's user chose to reconnect to: the other PC is told, until the connection is made.</summary>
     private readonly HashSet<Guid> _reconnecting = new();
     private readonly CancellationTokenSource _cts = new();
+    private readonly Dictionary<IPAddress, int> _handshakes = new();
     private TcpListener? _listener;
     private DiscoveryService? _discovery;
     private Timer? _maintenance;
+    private long _startedTicks;
+    private long _sleepingUntilTicks;
+    private DateTime _lastMaintainedUtc = DateTime.UtcNow;
 
     public PeerManager(SettingsStore settings, LocalIdentity identity, Func<bool> trustedActive, Func<PeerInfoMessage> localInfo)
     {
@@ -113,10 +142,11 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
     public void Start(bool enableDiscovery = true, IPAddress? listenAddress = null)
     {
         var port = _settings.Current.TcpPort;
+        _startedTicks = Environment.TickCount64;
         try
         {
             _listener = new TcpListener(listenAddress ?? IPAddress.Any, port);
-            _listener.Start();
+            _listener.Start(ListenBacklog);
             ListenPort = ((IPEndPoint)_listener.LocalEndpoint).Port;
             _ = Task.Run(AcceptLoopAsync);
             Log.Info($"Listening on TCP {ListenPort}");
@@ -132,6 +162,8 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
             var peer = _peers.GetOrAdd(known.Id, id => new Peer(id));
             peer.Name = known.Name;
             peer.Port = known.Port > 0 ? known.Port : _settings.Current.TcpPort;
+            peer.AdvertisesTrusted = known.Trusted;
+            peer.WakeAddresses = known.WakeAddresses.Select(ParseAddress).OfType<byte[]>().ToList();
             if (IPAddress.TryParse(known.LastAddress, out var address))
             {
                 peer.Address = address;
@@ -173,11 +205,116 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
     /// <summary>Re-sends this PC's info to everyone (after a pause/resume or display change).</summary>
     public void BroadcastLocalInfo()
     {
-        Broadcast(_localInfo());
+        Broadcast(LocalInfo());
         _discovery?.AnnounceSoon();
     }
 
     public void AnnounceSoon() => _discovery?.AnnounceSoon();
+
+    // ------------------------------------------------------------------ sleeping and waking
+
+    /// <summary>The system said a moment ago that this PC goes to sleep.</summary>
+    public bool IsGoingToSleep => Environment.TickCount64 < Interlocked.Read(ref _sleepingUntilTicks);
+
+    /// <summary>
+    /// This PC is about to sleep: the others are told, so they know it can be woken. The connections stay: while the
+    /// network still works (Modern Standby keeps it on), the others can go on using this PC.
+    /// </summary>
+    public void OnGoingToSleep()
+    {
+        Interlocked.Exchange(ref _sleepingUntilTicks, Environment.TickCount64 + SleepingMs);
+        Log.Info("This PC is going to sleep");
+        BroadcastLocalInfo();
+    }
+
+    /// <summary>This PC woke up: forget how long the other PCs couldn't be reached, and look for them now.</summary>
+    public void OnAwake()
+    {
+        Interlocked.Exchange(ref _sleepingUntilTicks, 0);
+        LocalNetwork.Forget();
+        ResetBackoff();
+        BroadcastLocalInfo();
+    }
+
+    /// <summary>Whether a wake-up call can be sent to a PC: it isn't connected, and it said how it can be woken.</summary>
+    public bool CanWake(Guid peerId) =>
+        Get(peerId) is { IsConnected: false, WakeAddresses.Count: > 0 } && !IsBlocked(peerId) && !IsDisconnected(peerId);
+
+    /// <summary>Wakes a sleeping PC, and connects to it as soon as it answers. False if it can't be woken.</summary>
+    public bool Wake(Guid peerId)
+    {
+        if (!CanWake(peerId) || Get(peerId) is not { } peer)
+        {
+            return false;
+        }
+
+        var now = Environment.TickCount64;
+        if (peer.WakingUntilTicks - now > WakingMs - 3_000)
+        {
+            return true; // called a moment ago
+        }
+
+        peer.WakingUntilTicks = now + WakingMs;
+        peer.NextAttemptTicks = now + 1_000;
+        peer.Failures = 0;
+        Log.Info($"Waking {peer.Name}");
+        SendWakeUpCall(peer);
+        PeersChanged?.Invoke();
+        return true;
+    }
+
+    /// <summary>
+    /// A wake-up call for a PC that's still connected but said it was going to sleep, for when the pointer moves onto it.
+    /// </summary>
+    public void NudgeAwake(Guid peerId)
+    {
+        if (Get(peerId) is { Asleep: true, WakeAddresses.Count: > 0 } peer)
+        {
+            SendWakeUpCall(peer);
+        }
+    }
+
+    private void SendWakeUpCall(Peer peer)
+    {
+        var targets = LocalNetwork.BroadcastAddresses.ToList();
+        if (peer.Address is { AddressFamily: AddressFamily.InterNetwork } address)
+        {
+            targets.Add(address);
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await WakeUpSender(peer.WakeAddresses, targets, _cts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                Log.Error($"Couldn't send {peer.Name} a wake-up call", ex);
+            }
+        });
+    }
+
+    /// <summary>Replaceable, so tests don't send anything to the network.</summary>
+    internal Func<IReadOnlyList<byte[]>, IReadOnlyList<IPAddress>, CancellationToken, Task> WakeUpSender { get; set; } =
+        (addresses, targets, ct) => WakeOnLan.SendAsync(addresses, targets, ct);
+
+    private PeerInfoMessage LocalInfo() => _localInfo() with { Asleep = IsGoingToSleep, WakeAddresses = LocalNetwork.WakeAddresses };
+
+    private static byte[]? ParseAddress(string hex)
+    {
+        try
+        {
+            return Convert.FromHexString(hex) is { Length: 6 } address ? address : null;
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>
     /// Connects to a PC by host name or IP (optionally "host:port"). Returns null when the connection was made
@@ -425,6 +562,7 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
         if (Get(peerId) is { } peer)
         {
             peer.Failures = 0;
+            peer.Refusals = 0;
             peer.NextAttemptTicks = 0;
             if (peer.Address is not null)
             {
@@ -650,7 +788,7 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
                 peer.NextAttemptTicks = Environment.TickCount64 + 300_000;
             }
 
-            Log.Warn($"Refused {connection.RemoteName} at {remoteAddress}: its identity key differs from the approved one");
+            Log.WarnRepeating($"identity {id}", $"Refused {connection.RemoteName}: its identity key differs from the approved one", RepeatEvery);
             bool first;
             lock (_gate)
             {
@@ -1120,6 +1258,7 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
         {
             peer.NextAttemptTicks = 0;
             peer.Failures = 0;
+            peer.Refusals = 0;
         }
     }
 
@@ -1130,9 +1269,9 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
         _identity.MachineName,
         ListenPort > 0 ? ListenPort : _settings.Current.TcpPort,
         _trustedActive(),
-        _localInfo().Suspended);
+        _localInfo().Suspended) { Asleep = IsGoingToSleep };
 
-    private void OnAnnounced(DiscoveryAnnouncement announcement, IPAddress address)
+    internal void OnAnnounced(DiscoveryAnnouncement announcement, IPAddress address)
     {
         var isNew = false;
         var peer = _peers.GetOrAdd(announcement.Id, id =>
@@ -1141,10 +1280,15 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
             return new Peer(id);
         });
 
+        // It has just come back: it was started, woke up, or joined the network. No need to wait for the next attempt.
+        var isBack = !announcement.Asleep && (!peer.Announced || peer.Asleep || DateTime.UtcNow - peer.LastSeenUtc > QuietFor);
+        LogPrivacy.AddPc(announcement.Name);
         peer.LastSeenUtc = DateTime.UtcNow;
         peer.Address = address;
         peer.Port = announcement.Port;
         peer.AdvertisesTrusted = announcement.Trusted;
+        peer.Announced = true;
+        peer.Asleep = announcement.Asleep;
         if (!peer.IsConnected)
         {
             peer.Name = announcement.Name;
@@ -1157,13 +1301,15 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
 
         if (isNew)
         {
-            Log.Info($"Discovered {announcement.Name} at {address} (trusted: {announcement.Trusted})");
+            Log.Info($"Discovered {announcement.Name} (trusted: {announcement.Trusted})");
             _discovery?.AnnounceSoon();
             PeersChanged?.Invoke();
-            if (IsEligibleForAutoConnect(peer))
-            {
-                _ = ConnectPeerAsync(peer);
-            }
+        }
+
+        if ((isNew || isBack) && !peer.IsConnected && IsEligibleForAutoConnect(peer))
+        {
+            peer.Failures = 0;
+            _ = ConnectPeerAsync(peer);
         }
     }
 
@@ -1189,6 +1335,16 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
             return;
         }
 
+        // This runs every two seconds, so a gap means the PC slept. (Not every system says so when it wakes.)
+        var clock = DateTime.UtcNow;
+        var gap = clock - _lastMaintainedUtc;
+        _lastMaintainedUtc = clock;
+        if (gap > TimeSpan.FromSeconds(20))
+        {
+            Log.Info($"This PC was asleep for {Describe(gap)}");
+            OnAwake();
+        }
+
         var now = Environment.TickCount64;
         var changed = false;
         foreach (var peer in _peers.Values)
@@ -1206,7 +1362,7 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
                 continue;
             }
 
-            if (peer.Address is not null && now >= peer.NextAttemptTicks && IsEligibleForAutoConnect(peer))
+            if (peer.Address is not null && now >= peer.NextAttemptTicks && !AwaitsAnnouncement(peer) && IsEligibleForAutoConnect(peer))
             {
                 _ = ConnectPeerAsync(peer);
             }
@@ -1217,6 +1373,17 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
             PeersChanged?.Invoke();
         }
     }
+
+    /// <summary>
+    /// Just after this PC started, a paired PC hasn't said yet whether it's on a trusted network. Connecting with the
+    /// security key instead would only show "Security key doesn't match" for a moment.
+    /// </summary>
+    private bool AwaitsAnnouncement(Peer peer) =>
+        _discovery is not null && !peer.Announced && !peer.AdvertisesTrusted && _trustedActive()
+        && Environment.TickCount64 - _startedTicks < FirstAnnouncementMs;
+
+    private static string Describe(TimeSpan time) =>
+        time.TotalHours >= 1 ? $"{(int)time.TotalHours} h {time.Minutes} min" : time.TotalMinutes >= 1 ? $"{(int)time.TotalMinutes} min" : $"{(int)time.TotalSeconds} s";
 
     private async Task ConnectPeerAsync(Peer peer, bool force = false)
     {
@@ -1264,7 +1431,12 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
         }
         catch (HandshakeException ex)
         {
-            peer.Failures++;
+            peer.Refusals++;
+            if (ex.Reason == HandshakeFailure.TrustedNetworkUnavailable && !peer.Announced)
+            {
+                peer.AdvertisesTrusted = false; // that was from last time
+            }
+
             peer.State = ex.Reason switch
             {
                 HandshakeFailure.AuthenticationFailed => PeerState.KeyMismatch,
@@ -1272,15 +1444,19 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
                 _ => PeerState.Unreachable,
             };
             peer.StatusMessage = ex.Message;
-            peer.NextAttemptTicks = Environment.TickCount64 + 20_000;
-            Log.Warn($"Handshake with {peer.Name} failed: {ex.Message}");
+
+            // It answered, and said no. Asking again every few seconds won't change that; when something does change there
+            // (another key, unblocked), it connects to this PC itself, or this PC's user does something about it.
+            peer.NextAttemptTicks = Environment.TickCount64 + Math.Min(120_000, 20_000L << Math.Min(peer.Refusals - 1, 3));
+            Log.WarnRepeating($"handshake {peer.Id}", $"Connecting to {peer.Name} was refused: {ex.Message}", RepeatEvery);
         }
         catch (Exception ex) when (ex is SocketException or OperationCanceledException or IOException)
         {
             peer.Failures++;
             peer.State = PeerState.Unreachable;
             peer.StatusMessage = "Not reachable";
-            peer.NextAttemptTicks = Environment.TickCount64 + Math.Min(30_000, 1000L << Math.Min(peer.Failures, 5));
+            peer.NextAttemptTicks = Environment.TickCount64
+                + (peer.IsWaking ? 1_500 : peer.Asleep ? 60_000 : Math.Min(30_000, 1000L << Math.Min(peer.Failures, 5)));
         }
         catch (Exception ex)
         {
@@ -1316,37 +1492,111 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
             }
             catch (SocketException ex)
             {
-                Log.Warn($"Accept failed: {ex.Message}");
+                Log.WarnRepeating("accept", $"Accept failed: {ex.Message}", RepeatEvery);
+                try
+                {
+                    await Task.Delay(500, _cts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+
                 continue;
             }
 
-            _ = Task.Run(() => HandleIncomingAsync(client));
+            if (WaitingTooLong(client) || (client.Client.RemoteEndPoint as IPEndPoint)?.Address is not { } address || !BeginHandshake(address))
+            {
+                client.Dispose();
+                continue;
+            }
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await HandleIncomingAsync(client).ConfigureAwait(false);
+                }
+                finally
+                {
+                    EndHandshake(address);
+                }
+            });
+        }
+    }
+
+    /// <summary>The other PC gave this connection up before it was accepted (it waited while this PC slept).</summary>
+    private static bool WaitingTooLong(TcpClient client)
+    {
+        try
+        {
+            return client.Client.Poll(0, SelectMode.SelectRead) && client.Client.Available == 0;
+        }
+        catch (SocketException)
+        {
+            return true;
+        }
+    }
+
+    private bool BeginHandshake(IPAddress address)
+    {
+        lock (_handshakes)
+        {
+            var here = _handshakes.GetValueOrDefault(address);
+            if (here >= MaxHandshakesPerAddress || _handshakes.Values.Sum() >= MaxHandshakes)
+            {
+                Log.WarnRepeating($"busy {address}", $"Turned away a connection from {address}: too many at once", RepeatEvery);
+                return false;
+            }
+
+            _handshakes[address] = here + 1;
+            return true;
+        }
+    }
+
+    private void EndHandshake(IPAddress address)
+    {
+        lock (_handshakes)
+        {
+            if (_handshakes.GetValueOrDefault(address) is > 1 and var here)
+            {
+                _handshakes[address] = here - 1;
+            }
+            else
+            {
+                _handshakes.Remove(address);
+            }
         }
     }
 
     private async Task HandleIncomingAsync(TcpClient client)
     {
-        client.NoDelay = true;
-        var remote = client.Client.RemoteEndPoint as IPEndPoint;
+        IPEndPoint? remote = null;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
         timeout.CancelAfter(ConnectTimeout);
         try
         {
+            client.NoDelay = true;
+            remote = client.Client.RemoteEndPoint as IPEndPoint;
             var channel = await SecureChannel.AcceptAsync(client.GetStream(), _identity, this, timeout.Token).ConfigureAwait(false);
             var port = _peers.TryGetValue(channel.RemoteId, out var known) && known.Port > 0 ? known.Port : _settings.Current.TcpPort;
             Admit(new PeerConnection(client, channel), remote?.Address, port);
         }
         catch (HandshakeException ex)
         {
-            Log.Warn($"Rejected connection from {remote}: {ex.Message}");
+            Log.WarnRepeating($"rejected {remote?.Address} {ex.Reason}", $"Rejected a connection from {NameAt(remote?.Address)}: {ex.Message}", RepeatEvery);
             client.Dispose();
         }
         catch (Exception ex)
         {
-            Log.Warn($"Incoming connection from {remote} failed: {ex.Message}");
+            Log.InfoRepeating($"incoming {remote?.Address}", $"A connection from {NameAt(remote?.Address)} ended before it was made: {ex.Message}", RepeatEvery);
             client.Dispose();
         }
     }
+
+    /// <summary>For the log: which PC an address belongs to, if that's known.</summary>
+    private string NameAt(IPAddress? address) =>
+        _peers.Values.Where(p => p.Address is not null && p.Address.Equals(address)).Take(2).ToList() is [var only] ? only.Name : $"{address}";
 
     /// <summary>Makes an admitted connection the active connection for its PC.</summary>
     private void Register(PeerConnection connection, IPAddress? address, int port)
@@ -1378,6 +1628,9 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
             peer.State = PeerState.Connected;
             peer.StatusMessage = null;
             peer.Failures = 0;
+            peer.Refusals = 0;
+            peer.Asleep = false;
+            peer.WakingUntilTicks = 0;
             peer.LastSeenUtc = DateTime.UtcNow;
             peer.VerificationCode = connection.VerificationCode;
             if (address is not null)
@@ -1398,7 +1651,8 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
             _ = replaced.DisposeAsync();
         }
 
-        connection.Send(_localInfo());
+        connection.Send(LocalInfo());
+        Log.ForgetRepeating($"handshake {peer.Id}");
         Log.Info($"Connected to {peer.Name} via {connection.Mode} ({(connection.IsInitiator ? "outgoing" : "incoming")})");
 
         _settings.Update(s =>
@@ -1414,6 +1668,7 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
             entry.LastAddress = peer.Address?.ToString();
             entry.Port = peer.Port;
             entry.LastConnectedUtc = DateTime.UtcNow;
+            entry.Trusted = connection.Mode == AuthMode.TrustedNetwork;
         });
 
         PeerConnected?.Invoke(peer);
@@ -1429,14 +1684,41 @@ public sealed class PeerManager : IHandshakePolicy, IAsyncDisposable
 
         if (message is PeerInfoMessage info)
         {
+            LogPrivacy.AddPc(info.Name);
             peer.Name = info.Name;
             peer.Monitors = info.Monitors;
             peer.Suspended = info.Suspended;
             peer.SuspendReason = info.SuspendReason;
+            peer.AppVersion = Version.TryParse(info.AppVersion, out var version) ? version : null;
+            if (info.Asleep && !peer.Asleep)
+            {
+                Log.Info($"{peer.Name} is going to sleep");
+            }
+
+            peer.Asleep = info.Asleep;
+            RememberWakeAddresses(peer, info.WakeAddresses);
             PeersChanged?.Invoke();
         }
 
         MessageReceived?.Invoke(peer, message);
+    }
+
+    private void RememberWakeAddresses(Peer peer, IReadOnlyList<byte[]> addresses)
+    {
+        // (None: an older version, or the PC has no network adapter that can be called. What's known stays.)
+        if (addresses.Count == 0 || addresses.Select(Convert.ToHexString).SequenceEqual(peer.WakeAddresses.Select(Convert.ToHexString)))
+        {
+            return;
+        }
+
+        peer.WakeAddresses = addresses;
+        _settings.Update(s =>
+        {
+            if (s.KnownPeers.FirstOrDefault(k => k.Id == peer.Id) is { } entry)
+            {
+                entry.WakeAddresses = addresses.Select(Convert.ToHexString).ToList();
+            }
+        });
     }
 
     private void OnConnectionClosed(PeerConnection connection, string? reason)

@@ -86,6 +86,36 @@ internal sealed class LinuxPlatform : IPlatform, IDisposable
 
     public string? GetForegroundExeName() => null;
 
+    /// <summary>
+    /// Asks the system to lock this user's desktop session (the service isn't part of one itself). Not every desktop has a
+    /// lock screen: SteamOS' Gaming Mode doesn't.
+    /// </summary>
+    public bool LockScreen()
+    {
+        if (Tools.Find("loginctl") is not { } loginctl)
+        {
+            return false;
+        }
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var (_, session) = Tools.Run(loginctl, "show-user", Environment.UserName, "--property=Display", "--value");
+                var (code, _) = session.Length == 0 ? (-1, string.Empty) : Tools.Run(loginctl, "lock-session", session);
+                if (code != 0)
+                {
+                    Log.Info("This PC's desktop session couldn't be locked");
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Locking this PC failed", ex);
+            }
+        });
+        return true;
+    }
+
     public void Dispose()
     {
         Capture?.Dispose();

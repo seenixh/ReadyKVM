@@ -5,6 +5,7 @@ using System.Windows.Input;
 using ReadyKvm.Core.Diagnostics;
 using ReadyKvm.Core.Updates;
 using ReadyKvm.Linux.Control;
+using ReadyKvm.Linux.Updates;
 
 namespace ReadyKvm.Linux.Gui.ViewModels;
 
@@ -120,6 +121,12 @@ internal interface IDesktop
 
     Task<string?> PickFolderAsync(string? current);
 
+    /// <summary>Asks where to save a text file; null if canceled.</summary>
+    Task<string?> PickSaveFileAsync(string title, string name);
+
+    /// <summary>Saves the logs to one file. <paramref name="service"/>: what the service says about itself, if it runs.</summary>
+    Task SaveLogsAsync(string path, IReadOnlyList<string>? service);
+
     /// <summary>Whether the background service starts at login; null if it isn't installed.</summary>
     Task<bool?> StartsAtLoginAsync();
 
@@ -145,7 +152,23 @@ internal interface IUpdates
 {
     string CurrentVersion { get; }
 
+    /// <summary>When it was last checked, and the version that's skipped.</summary>
+    UpdateMemory Memory { get; }
+
     Task<UpdateInfo?> CheckAsync(CancellationToken ct);
 
-    Task InstallAsync(UpdateInfo update, IProgress<string> status, CancellationToken ct);
+    /// <summary>Don't remind about this version (null: about none).</summary>
+    void Skip(string? version);
+
+    /// <summary>How the update went that this window was opened after: said once.</summary>
+    (bool Installed, string Text)? TakeOutcome();
+
+    /// <param name="waits">Asked once the update is downloaded: why it can't be installed right now, or null.</param>
+    Task InstallAsync(UpdateInfo update, IProgress<UpdateProgress> status, Func<Task<string?>>? waits, CancellationToken ct);
 }
+
+/// <summary>What the updater is doing. <paramref name="Fraction"/>: how far it is, from 0 to 1, if that's known.</summary>
+internal readonly record struct UpdateProgress(string Text, double? Fraction = null, bool CanCancel = false);
+
+/// <summary>The update is downloaded, but this isn't the moment to install it (the message says why).</summary>
+internal sealed class UpdateWaitsException(string reason) : Exception(reason);

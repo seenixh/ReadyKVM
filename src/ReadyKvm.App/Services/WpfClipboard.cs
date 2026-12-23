@@ -10,21 +10,55 @@ using ReadyKvm.Core.Diagnostics;
 
 namespace ReadyKvm.App.Services;
 
-/// <summary>Clipboard access on the WPF UI thread, with change notifications via AddClipboardFormatListener.</summary>
+/// <summary>
+/// Clipboard access, with change notifications via AddClipboardFormatListener. It has a thread of its own: reading a big
+/// picture, or waiting for another program that has the clipboard open, never holds up Ready KVM's windows or the
+/// pointer.
+/// </summary>
 internal sealed class WpfClipboard : IClipboardPlatform, IDisposable
 {
+    /// <summary>
+    /// Marks what Ready KVM itself puts on the clipboard. Windows reports that as a change like any other; without the
+    /// mark, something that just arrived from another PC could be sent back to it.
+    /// </summary>
+    private const string ReceivedFormat = "ReadyKVM.Received";
+
+    /// <summary>How password managers (and browsers, for passwords) mark a copy that other programs should leave alone.</summary>
+    private static readonly string[] PrivateFormats = ["ExcludeClipboardContentFromMonitorProcessing", "Clipboard Viewer Ignore"];
+
     private readonly Dispatcher _dispatcher;
+    private readonly Thread _thread;
     private HwndSource? _source;
 
-    public WpfClipboard(Dispatcher dispatcher)
+    public WpfClipboard()
     {
-        _dispatcher = dispatcher;
+        var ready = new TaskCompletionSource<Dispatcher>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _thread = new Thread(() =>
+        {
+            var dispatcher = Dispatcher.CurrentDispatcher;
+            dispatcher.UnhandledException += (_, args) =>
+            {
+                Log.Error("Clipboard error", args.Exception);
+                args.Handled = true;
+            };
+            ready.SetResult(dispatcher);
+            Dispatcher.Run();
+        })
+        {
+            IsBackground = true,
+            Name = "Ready KVM clipboard",
+        };
+        _thread.SetApartmentState(ApartmentState.STA);
+        _thread.Start();
+        _dispatcher = ready.Task.GetAwaiter().GetResult();
     }
 
     public event Action? Changed;
 
-    /// <summary>Creates a hidden message-only window that receives WM_CLIPBOARDUPDATE. Call on the UI thread.</summary>
-    public void Attach()
+    /// <summary>Starts listening: creates a hidden message-only window that receives WM_CLIPBOARDUPDATE.</summary>
+    public void Attach() => _dispatcher.Invoke(AttachCore);
+
+    private void AttachCore()
     {
         var parameters = new HwndSourceParameters("ReadyKvmClipboardListener")
         {
@@ -41,11 +75,18 @@ internal sealed class WpfClipboard : IClipboardPlatform, IDisposable
 
     public void Dispose()
     {
-        if (_source is not null)
+        _dispatcher.BeginInvoke(() =>
         {
-            NativeMethods.RemoveClipboardFormatListener(_source.Handle);
-            _source.Dispose();
-        }
+            if (_source is not null)
+            {
+                NativeMethods.RemoveClipboardFormatListener(_source.Handle);
+                _source.Dispose();
+                _source = null;
+            }
+
+            _dispatcher.InvokeShutdown();
+        });
+        _thread.Join(TimeSpan.FromSeconds(1));
     }
 
     public Task<ClipboardContent?> ReadAsync() => _dispatcher.InvokeAsync(() => Retry(Read)).Task;
@@ -69,14 +110,16 @@ internal sealed class WpfClipboard : IClipboardPlatform, IDisposable
     private static ClipboardContent? Read()
     {
         var data = Clipboard.GetDataObject();
-        if (data is null)
+        if (data is null || data.GetDataPresent(ReceivedFormat))
         {
             return null;
         }
 
+        var isPrivate = PrivateFormats.Any(data.GetDataPresent);
+
         if (data.GetDataPresent(DataFormats.FileDrop) && data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } files)
         {
-            return new ClipboardContent(null, null, null, null, files);
+            return new ClipboardContent(null, null, null, null, files) { IsPrivate = isPrivate };
         }
 
         var text = data.GetDataPresent(DataFormats.UnicodeText) ? data.GetData(DataFormats.UnicodeText) as string : null;
@@ -89,9 +132,10 @@ internal sealed class WpfClipboard : IClipboardPlatform, IDisposable
         {
             if (data.GetDataPresent("PNG") && data.GetData("PNG") is MemoryStream stream)
             {
-                png = stream.ToArray();
+                png = ClipboardContent.ValidPng(stream.ToArray()); // (some programs offer an empty one)
             }
-            else if (Clipboard.ContainsImage() && Clipboard.GetImage() is { } image)
+
+            if (png is null && Clipboard.ContainsImage() && Clipboard.GetImage() is { } image)
             {
                 var encoder = new PngBitmapEncoder();
                 encoder.Frames.Add(BitmapFrame.Create(image));
@@ -101,12 +145,13 @@ internal sealed class WpfClipboard : IClipboardPlatform, IDisposable
             }
         }
 
-        return new ClipboardContent(text, rtf, html, png, null);
+        return new ClipboardContent(text, rtf, html, png, null) { IsPrivate = isPrivate };
     }
 
     private static void Write(ClipboardContent content)
     {
         var data = new DataObject();
+        data.SetData(ReceivedFormat, new MemoryStream([1]));
         if (content.HasFiles)
         {
             var list = new StringCollection();

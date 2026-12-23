@@ -32,6 +32,8 @@ public sealed class WindowsPlatform : IPlatform
 
     public IReadOnlyList<NetworkDescriptor> GetConnectedNetworks() => NetworkIdentity.GetConnectedNetworks();
 
+    public bool LockScreen() => Win32.LockWorkStation();
+
     public string? GetForegroundExeName()
     {
         try

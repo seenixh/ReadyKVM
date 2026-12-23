@@ -37,6 +37,9 @@ public interface IPlatform
 
     /// <summary>File name (e.g. "game.exe") of the app in the foreground, or null if unknown.</summary>
     string? GetForegroundExeName();
+
+    /// <summary>Locks this PC (shows its lock screen). False where that can't be done.</summary>
+    bool LockScreen() => false;
 }
 
 /// <summary>Replays input. Keys and buttons pressed through it are tracked so they can always be released.</summary>
@@ -70,6 +73,12 @@ public interface IInputInjector
 public interface IInputCapture
 {
     bool IsRunning { get; }
+
+    /// <summary>
+    /// Whether every movement against the edge of the screen is reported. Where the desktop only says once that the
+    /// pointer reached an edge, turning that down to wait for a firmer push would make the pointer get stuck.
+    /// </summary>
+    bool SeesEveryMove => false;
 
     void Start();
 

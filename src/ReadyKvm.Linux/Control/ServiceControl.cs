@@ -1,4 +1,6 @@
 using ReadyKvm.Core;
+using ReadyKvm.Core.Clipboard;
+using ReadyKvm.Core.Diagnostics;
 using ReadyKvm.Core.Geometry;
 using ReadyKvm.Core.Layout;
 using ReadyKvm.Core.Net;
@@ -9,9 +11,26 @@ using ReadyKvm.Linux.Display;
 namespace ReadyKvm.Linux.Control;
 
 /// <summary>Carries out the window's requests in the background service, and describes what the service is doing.</summary>
-internal sealed class ServiceControl(ReadyKvmHost host, LinuxPlatform platform, LinuxClipboard clipboard, string screenFile, Func<string?> updateAvailable)
+internal sealed class ServiceControl
 {
     public const int MaxNameLength = 64;
+
+    private readonly ReadyKvmHost host;
+    private readonly LinuxPlatform platform;
+    private readonly LinuxClipboard clipboard;
+    private readonly string screenFile;
+    private readonly Func<string?> updateAvailable;
+    private ClipboardTransfer? _transfer;
+
+    public ServiceControl(ReadyKvmHost host, LinuxPlatform platform, LinuxClipboard clipboard, string screenFile, Func<string?> updateAvailable)
+    {
+        this.host = host;
+        this.platform = platform;
+        this.clipboard = clipboard;
+        this.screenFile = screenFile;
+        this.updateAvailable = updateAvailable;
+        host.Clipboard.TransferChanged += t => Volatile.Write(ref _transfer, t.Done ? null : t);
+    }
 
     public ControlResponse Handle(ControlRequest request)
     {
@@ -56,6 +75,21 @@ internal sealed class ServiceControl(ReadyKvmHost host, LinuxPlatform platform, 
             case ControlCommand.Reconnect:
                 host.Peers.Reconnect(PeerOf(request));
                 break;
+
+            case ControlCommand.Wake:
+                host.Peers.Wake(PeerOf(request));
+                break;
+
+            case ControlCommand.LockAll:
+                host.LockAll();
+                break;
+
+            case ControlCommand.CancelTransfer:
+                host.Clipboard.CancelTransfer();
+                break;
+
+            case ControlCommand.Report:
+                return new ControlResponse(Describe()) { Report = ReportLines() };
 
             case ControlCommand.Pause:
                 host.SetManualPause(request.Flag ?? throw new ArgumentException("Say whether to pause."));
@@ -179,6 +213,8 @@ internal sealed class ServiceControl(ReadyKvmHost host, LinuxPlatform platform, 
                         InLayout = host.Layout.Contains(p.Id),
                         Blocked = blocked,
                         Disconnected = !blocked && p.State == PeerState.Disconnected,
+                        CanWake = !blocked && !p.IsWaking && p.State is PeerState.Unreachable or PeerState.Available or PeerState.Connecting
+                            && host.Peers.CanWake(p.Id),
                     };
                 })
                 .ToList(),
@@ -187,8 +223,13 @@ internal sealed class ServiceControl(ReadyKvmHost host, LinuxPlatform platform, 
             Options = new ServiceOptions(
                 s.ShareClipboard, s.ShareClipboardText, s.ShareClipboardImages, s.ShareClipboardFiles, s.MaxClipboardFilesMb,
                 s.DragDropEnabled, s.MaxDragDropMb, s.EffectiveReceivedFolder, s.ShowNotifications, s.CheckForUpdates,
-                s.ControlOtherPcs, s.BlockCornerSwitching, s.HotkeysEnabled),
+                s.ControlOtherPcs, s.BlockCornerSwitching, s.HotkeysEnabled, s.KeepPrivateCopies, s.CornerPixels, s.EdgeResistance,
+                s.WakeSleepingPcs, s.LockTogether),
             UpdateAvailable = updateAvailable(),
+            UpdateWaits = UpdateWaits(),
+            Transfer = Volatile.Read(ref _transfer) is { } t
+                ? new TransferStatus($"{t.What} from {t.SourceName}, {t.Progress:P0} of {Size(t.TotalBytes)}", t.Progress)
+                : null,
             ControlMethod = platform.Capture?.Method,
             ControlProblem = s.ControlOtherPcs ? platform.Capture?.Problem is { } problem and not "starting" ? problem : null : null,
             ControlHint = s.ControlOtherPcs ? platform.Capture?.Hint : null,
@@ -197,6 +238,51 @@ internal sealed class ServiceControl(ReadyKvmHost host, LinuxPlatform platform, 
             Layout = DescribeLayout(s),
         };
     }
+
+    /// <summary>
+    /// Installing an update restarts the service, which takes a few seconds: not something to do in the middle of using
+    /// the PCs together, unless the user says so.
+    /// </summary>
+    private string? UpdateWaits()
+    {
+        var engine = host.Engine;
+        if (host.Files.IsBusy || engine.IsReceivingDrag)
+        {
+            return "Files are being copied between your PCs, and updating would stop that.";
+        }
+
+        if (engine.ControlledBy is var by && by != Guid.Empty)
+        {
+            return $"{host.Peers.Get(by)?.Name ?? "Another PC"} is using this PC through Ready KVM right now. Updating sends the pointer back there, "
+                + "and this PC connects again after a few seconds.";
+        }
+
+        return engine.ActiveMachine is var active && active != host.LocalId
+            ? $"Your mouse and keyboard are on {host.Peers.Get(active)?.Name ?? "another PC"} right now. Updating brings them back to this PC, "
+                + "and the other PCs connect again after a few seconds."
+            : null;
+    }
+
+    /// <summary>What a report says about the service. The marks in it are those in the service's log.</summary>
+    private List<string> ReportLines()
+    {
+        var capture = platform.Capture;
+        IEnumerable<string> lines =
+        [
+            .. host.DescribeForReport(),
+            $"Virtual input: {platform.Injector.Problem ?? "works"}; screens {platform.MonitorSource}",
+            $"This PC's mouse and keyboard: {(!host.Settings.Current.ControlOtherPcs ? "used here only" : capture?.Problem is { } p ? $"can't control other PCs: {p}" : $"through {capture?.Method ?? "nothing"}")}",
+            $"Clipboard: {clipboard.BackendName ?? "not reachable"}",
+        ];
+        return lines.Select(LogPrivacy.Scrub).ToList();
+    }
+
+    private static string Size(long bytes) => bytes switch
+    {
+        < 1024 * 1024 => $"{Math.Max(1, bytes / 1024)} KB",
+        < 1024L * 1024 * 1024 => $"{bytes / 1048576.0:0.#} MB",
+        _ => $"{bytes / 1073741824.0:0.##} GB",
+    };
 
     /// <summary>The layout grid, as the window draws it.</summary>
     private LayoutStatus DescribeLayout(Core.Settings.AppSettings s)
@@ -226,13 +312,15 @@ internal sealed class ServiceControl(ReadyKvmHost host, LinuxPlatform platform, 
                 }
 
                 var peer = host.Peers.Get(id);
-                var name = peer?.Name ?? s.KnownPeers.FirstOrDefault(k => k.Id == id)?.Name ?? "Unknown PC";
+                var name = host.NameOf(id) ?? "Unknown PC";
                 var (kind, text) = peer switch
                 {
                     { IsConnected: true, Suspended: true } => ("paused", peer.SuspendReason ?? "Paused"),
                     { IsConnected: true } => ("online", Displays(peer.Monitors.Count)),
                     { State: PeerState.KeyMismatch } => ("offline", "Key doesn't match"),
                     { State: PeerState.Disconnected } => ("offline", "Disconnected"),
+                    { IsWaking: true } => ("offline", "Waking it up…"),
+                    { Asleep: true } => ("offline", "Asleep"),
                     _ => ("offline", "Offline"),
                 };
                 cells.Add(new LayoutCell(row, column, id, name, text, kind, false, active == id));
@@ -312,6 +400,11 @@ internal sealed class ServiceControl(ReadyKvmHost host, LinuxPlatform platform, 
             s.ControlOtherPcs = o.ControlOtherPcs;
             s.BlockCornerSwitching = o.BlockCorners;
             s.HotkeysEnabled = o.Hotkeys;
+            s.KeepPrivateCopies = o.KeepPrivateCopies;
+            s.CornerPixels = Math.Clamp(o.CornerPixels, 1, 200);
+            s.EdgeResistance = o.EdgeResistance;
+            s.WakeSleepingPcs = o.WakeSleepingPcs;
+            s.LockTogether = o.LockTogether;
         });
     }
 

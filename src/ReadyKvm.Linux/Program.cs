@@ -8,10 +8,12 @@ using ReadyKvm.Core.Net;
 using ReadyKvm.Core.Platform;
 using ReadyKvm.Core.Security;
 using ReadyKvm.Core.Settings;
+using ReadyKvm.Core.Updates;
 using ReadyKvm.Linux.Clipboard;
 using ReadyKvm.Linux.Control;
 using ReadyKvm.Linux.Display;
 using ReadyKvm.Linux.Gui;
+using ReadyKvm.Linux.Gui.ViewModels;
 using ReadyKvm.Linux.Input;
 using ReadyKvm.Linux.Updates;
 
@@ -24,6 +26,8 @@ namespace ReadyKvm.Linux;
 [SupportedOSPlatform("linux")]
 internal static class Program
 {
+    private static readonly TimeSpan UpdateCheckEvery = TimeSpan.FromHours(20);
+    private static readonly TimeSpan UpdateRetryAfter = TimeSpan.FromMinutes(30);
     private static readonly bool UnderSystemd = Environment.GetEnvironmentVariable("INVOCATION_ID") is not null;
 
     public static async Task<int> Main(string[] args)
@@ -49,6 +53,7 @@ internal static class Program
                 "name" => Name(dataDir, rest),
                 "screen" => Screen(dataDir, rest),
                 "update" => await UpdateAsync(dataDir, rest).ConfigureAwait(false),
+                "logs" => await LogsAsync(dataDir, rest).ConfigureAwait(false),
                 "version" or "--version" or "-v" => PrintVersion(),
                 "help" or "--help" or "-h" => Help(),
                 _ => Unknown(command),
@@ -77,7 +82,7 @@ internal static class Program
         Log.Initialize(Path.Combine(dataDir, "logs"));
         Log.Echo = Console.WriteLine;
         CrashGuard.Install();
-        Log.Info($"Ready KVM {AppInfo.Version} for Linux ({RuntimeInformation.OSDescription}, {Environment.GetEnvironmentVariable("XDG_CURRENT_DESKTOP") ?? "unknown desktop"}, {(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY") is null ? "X11" : "Wayland")})");
+        Log.Info($"Started: Ready KVM {AppInfo.Version} for Linux on {LinuxReports.SystemText}");
 
         using var platform = new LinuxPlatform(ScreenFile(dataDir));
         Log.Info($"Screen layout {platform.MonitorSource}: {string.Join(", ", platform.GetMonitors())}");
@@ -96,9 +101,16 @@ internal static class Program
 
             // The window ("readykvm gui") shows and changes what the service does through this socket.
             string? updateAvailable = null;
-            var control = new ServiceControl(host, platform, clipboard, ScreenFile(dataDir), () => Volatile.Read(ref updateAvailable));
+            var control = new ServiceControl(host, platform, clipboard, ScreenFile(dataDir),
+                () => Volatile.Read(ref updateAvailable) is { } v && UpdateMemory.Load(dataDir).SkipVersion != v ? v : null);
             using var controlServer = StartControlServer(dataDir, control);
-            _ = WatchForUpdatesAsync(host, ui, version => Volatile.Write(ref updateAvailable, version), stopUpdateChecks.Token);
+            _ = WatchForUpdatesAsync(dataDir, host, ui, version => Volatile.Write(ref updateAvailable, version), stopUpdateChecks.Token);
+
+            var starting = LogindEvents.StartAsync(host.Peers.OnGoingToSleep, host.Peers.OnAwake);
+            if (host.Settings.LoadProblem is { } settingsProblem)
+            {
+                ui.Notify("Ready KVM's settings file was damaged", settingsProblem);
+            }
 
             // When the pointer leaves this PC, whatever was just copied here may be pasted on the next PC within a
             // moment: check the clipboard now rather than at the next once-a-second check.
@@ -167,6 +179,10 @@ internal static class Program
 
             CrashGuard.Stopping = true;
             Log.Info("Stopping Ready KVM");
+            if (starting.IsCompletedSuccessfully)
+            {
+                starting.Result?.Dispose();
+            }
         }
         finally
         {
@@ -190,6 +206,7 @@ internal static class Program
 
         capture.Context.LinkedEdges = host.Engine.LinkedEdges;
         capture.Context.BlockCorners = () => host.Settings.Current.BlockCornerSwitching;
+        capture.Context.CornerPixels = () => host.Settings.Current.CornerPixels;
         capture.Context.Enabled = () => host.Settings.Current.ControlOtherPcs;
         capture.Context.HoldLost = host.Engine.ReturnHome;
         host.StatusChanged += capture.Refresh;
@@ -240,7 +257,8 @@ internal static class Program
             text.AppendLine("Press Ctrl+C to stop.");
         }
 
-        Console.WriteLine(text.ToString());
+        // As a service, this ends up in the system journal: like the log, it leaves personal details out.
+        Console.WriteLine(UnderSystemd ? LogPrivacy.Scrub(text.ToString()) : text.ToString());
     }
 
     private static ControlServer? StartControlServer(string dataDir, ServiceControl control)
@@ -256,42 +274,50 @@ internal static class Program
         }
     }
 
-    /// <summary>Asks GitHub for a newer version a minute after starting and then twice a day, if allowed.</summary>
-    private static async Task WatchForUpdatesAsync(ReadyKvmHost host, ConsoleBridge ui, Action<string?> found, CancellationToken ct)
+    /// <summary>
+    /// Asks GitHub for a newer version a minute after starting and then about once a day, if allowed (and soon after it's
+    /// turned on). Each version is announced once, and a skipped one isn't.
+    /// </summary>
+    private static async Task WatchForUpdatesAsync(string dataDir, ReadyKvmHost host, ConsoleBridge ui, Action<string?> found, CancellationToken ct)
     {
-        var updater = new LinuxUpdater();
-        string? announced = null;
+        var updater = new LinuxUpdater(dataDir);
+        var next = DateTime.UtcNow; // the first check is due as soon as the minute is over
         try
         {
-            await Task.Delay(TimeSpan.FromMinutes(1), ct).ConfigureAwait(false);
             while (true)
             {
-                if (host.Settings.Current.CheckForUpdates)
-                {
-                    try
-                    {
-                        var update = await updater.CheckAsync(ct).ConfigureAwait(false);
-                        var version = update?.InstallerUrl is null ? null : update.Version.ToString(3);
-                        found(version);
-                        if (version is not null && version != announced)
-                        {
-                            announced = version;
-                            Log.Info($"Ready KVM {version} is available ({update!.ReleaseUrl})");
-                            ui.Notify("Ready KVM update", $"Version {version} is available. Open Ready KVM to install it.");
-                        }
-                    }
-                    catch (Exception ex) when (!ct.IsCancellationRequested
-                        && ex is HttpRequestException or OperationCanceledException or JsonException or InvalidDataException)
-                    {
-                        Log.Info($"Couldn't check for updates: {ex.Message}");
-                    }
-                }
-                else
+                await Task.Delay(TimeSpan.FromMinutes(1), ct).ConfigureAwait(false);
+                if (!host.Settings.Current.CheckForUpdates)
                 {
                     found(null);
+                    next = DateTime.UtcNow;
+                    continue;
                 }
 
-                await Task.Delay(TimeSpan.FromHours(12), ct).ConfigureAwait(false);
+                if (DateTime.UtcNow < next)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    var update = await updater.CheckAsync(ct).ConfigureAwait(false);
+                    next = DateTime.UtcNow + UpdateCheckEvery;
+                    var version = update?.InstallerUrl is null ? null : update.Version.ToString(3);
+                    found(version);
+                    if (version is not null && updater.Memory is var memory && memory.Announced != version && memory.SkipVersion != version)
+                    {
+                        UpdateMemory.Change(dataDir, m => m with { Announced = version });
+                        Log.Info($"Ready KVM {version} is available ({update!.ReleaseUrl})");
+                        ui.Notify("Ready KVM update", $"Version {version} is available. Open Ready KVM to see what's new and install it.");
+                    }
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested
+                    && ex is HttpRequestException or OperationCanceledException or JsonException or InvalidDataException)
+                {
+                    next = DateTime.UtcNow + UpdateRetryAfter;
+                    Log.InfoRepeating("update-check", $"Couldn't check for updates: {ex.Message}", TimeSpan.FromHours(6));
+                }
             }
         }
         catch (OperationCanceledException)
@@ -576,13 +602,14 @@ internal static class Program
     private static async Task<int> UpdateAsync(string dataDir, string[] args)
     {
         var checkOnly = args is ["--check"];
-        if (args.Length > 0 && !checkOnly)
+        var now = args is ["--now"];
+        if (args.Length > 0 && !checkOnly && !now)
         {
             return Unknown("update " + string.Join(' ', args));
         }
 
         Log.Initialize(Path.Combine(dataDir, "logs"), "update.log");
-        var updater = new LinuxUpdater();
+        var updater = new LinuxUpdater(dataDir);
         Console.WriteLine($"Ready KVM {AppInfo.Version}: checking for a newer version...");
         var update = await updater.CheckAsync(CancellationToken.None).ConfigureAwait(false);
         if (update is null)
@@ -604,11 +631,20 @@ internal static class Program
             return 0;
         }
 
+        Func<Task<string?>>? waits = now ? null : async () => (await AskServiceAsync(dataDir, ControlCommand.Status).ConfigureAwait(false))?.Status?.UpdateWaits;
+        if (waits is not null && await waits().ConfigureAwait(false) is { } reason)
+        {
+            Console.WriteLine($"Version {version} is available. {reason}");
+            Console.WriteLine("Run 'readykvm update' again later, or 'readykvm update --now' to install it anyway.");
+            return 1;
+        }
+
         Console.WriteLine($"Installing version {version} (settings and paired PCs are kept)...");
         var progress = new ConsoleProgress();
         try
         {
-            await updater.InstallAsync(update, progress, CancellationToken.None).ConfigureAwait(false);
+            await updater.InstallAsync(update, progress, waits, CancellationToken.None).ConfigureAwait(false);
+            UpdateMemory.Change(dataDir, m => m with { Installing = null }); // it's said right here
         }
         finally
         {
@@ -620,15 +656,44 @@ internal static class Program
         return 0;
     }
 
+    // ---- logs --------------------------------------------------------------------------------------------
+
+    /// <summary>Saves the logs to one file, to send with a report about a problem.</summary>
+    private static async Task<int> LogsAsync(string dataDir, string[] args)
+    {
+        if (args.Length > 1)
+        {
+            return Unknown("logs " + string.Join(' ', args));
+        }
+
+        var path = Path.GetFullPath(args.Length == 1 ? args[0] : LogReport.FileName);
+        if (Directory.Exists(path))
+        {
+            path = Path.Combine(path, LogReport.FileName);
+        }
+
+        var service = await AskServiceAsync(dataDir, ControlCommand.Report).ConfigureAwait(false);
+        LinuxReports.Save(dataDir, path, service?.Report);
+        Console.WriteLine($"The logs are saved in one file: {path}");
+        Console.WriteLine("Your personal details are masked in it. Send it to whoever is looking into the problem, or attach it to a report:");
+        Console.WriteLine($"  {AppLinks.IssuesUrl}");
+        return 0;
+    }
+
+    /// <summary>The background service's answer, or null if it isn't running.</summary>
+    private static async Task<ControlResponse?> AskServiceAsync(string dataDir, ControlCommand command) =>
+        await new Gui.ViewModels.SocketServiceLink(ControlProtocol.SocketPath(dataDir)).SendAsync(new ControlRequest(command)).ConfigureAwait(false);
+
     /// <summary>Shows the updater's progress on one line per step.</summary>
-    private sealed class ConsoleProgress : IProgress<string>
+    private sealed class ConsoleProgress : IProgress<UpdateProgress>
     {
         private readonly object _gate = new();
         private string? _step;
         private bool _done;
 
-        public void Report(string value)
+        public void Report(UpdateProgress progress)
         {
+            var value = progress.Text;
             lock (_gate)
             {
                 if (_done)
@@ -636,7 +701,7 @@ internal static class Program
                     return;
                 }
 
-                // "Downloading the update… 42%": the same step, so rewrite the line.
+                // "Downloading version 0.10.1… 42%": the same step, so rewrite the line.
                 var step = value.Split('…')[0];
                 Console.Write(step == _step ? "\r  " + value : (_step is null ? "  " : "\n  ") + value);
                 _step = step;
@@ -680,7 +745,8 @@ internal static class Program
               key new           Make a new security key
               name [NAME]       Show or change the name other PCs see (--reset uses the computer's name)
               screen [SIZE]     Show or set the screen layout, if the pointer lands in the wrong place
-              update            Install the latest version (--check only looks for one)
+              update            Install the latest version (--check only looks for one, --now doesn't wait for a quiet moment)
+              logs [FILE]       Save the logs to one file, to send with a report about a problem
               version           Show the version
 
             Background service: systemctl --user status|restart|stop readykvm

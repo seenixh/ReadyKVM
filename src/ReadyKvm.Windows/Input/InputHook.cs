@@ -32,6 +32,8 @@ public sealed class InputHook : IInputCapture, IDisposable
 
     public bool IsRunning => _thread is not null;
 
+    public bool SeesEveryMove => true;
+
     public void Start()
     {
         if (_thread is not null)

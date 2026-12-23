@@ -12,6 +12,7 @@ public static class AppLinks
     public const string Repository = "ReadyKVM";
     public const string RepositoryUrl = $"https://github.com/{Owner}/{Repository}";
     public const string ReleasesUrl = $"{RepositoryUrl}/releases";
+    public const string IssuesUrl = $"{RepositoryUrl}/issues";
     public const string LatestReleaseApi = $"https://api.github.com/repos/{Owner}/{Repository}/releases/latest";
 
     /// <summary>Only installers published on this repository's releases are downloaded.</summary>
@@ -27,6 +28,9 @@ public sealed record UpdateInfo(
     string? InstallerName,
     string? InstallerSha256)
 {
+    /// <summary>The download's size in bytes, or 0 if GitHub didn't say.</summary>
+    public long InstallerSize { get; init; }
+
     /// <summary>The release notes (Markdown), if any.</summary>
     public string? Notes { get; init; }
 }
@@ -122,6 +126,7 @@ public sealed class UpdateChecker
         }
 
         string? installerUrl = null, installerName = null, sha256 = null;
+        long size = 0;
         if (release.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
         {
             foreach (var asset in assets.EnumerateArray())
@@ -135,6 +140,7 @@ public sealed class UpdateChecker
 
                 installerName = name;
                 installerUrl = url;
+                size = asset.TryGetProperty("size", out var bytes) && bytes.TryGetInt64(out var n) ? n : 0;
                 var digest = GetString(asset, "digest");
                 sha256 = digest is not null && digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) ? digest[7..] : null;
                 break;
@@ -144,7 +150,7 @@ public sealed class UpdateChecker
         var releaseUrl = GetString(release, "html_url") is { } html && html.StartsWith(AppLinks.RepositoryUrl, StringComparison.Ordinal)
             ? html
             : AppLinks.ReleasesUrl;
-        return new UpdateInfo(version, tag, releaseUrl, installerUrl, installerName, sha256) { Notes = GetString(release, "body") };
+        return new UpdateInfo(version, tag, releaseUrl, installerUrl, installerName, sha256) { Notes = GetString(release, "body"), InstallerSize = size };
     }
 
     /// <summary>Parses tags like "v1.2.3" or "1.2".</summary>
@@ -160,7 +166,10 @@ public sealed class UpdateChecker
         return Version.TryParse(text, out var version) ? Normalize(version) : null;
     }
 
-    /// <summary>Downloads the release's installer into <paramref name="directory"/> and verifies its checksum when GitHub provides one.</summary>
+    /// <summary>
+    /// Downloads the release's installer into <paramref name="directory"/> and checks its size and the checksum GitHub
+    /// publishes for it (without one, nothing is downloaded). One that was downloaded and checked before is used again.
+    /// </summary>
     public async Task<string> DownloadInstallerAsync(UpdateInfo update, string directory, IProgress<double>? progress, CancellationToken ct)
     {
         if (update.InstallerUrl is null || update.InstallerName is null || !update.InstallerUrl.StartsWith(AppLinks.DownloadPrefix, StringComparison.Ordinal))
@@ -168,26 +177,45 @@ public sealed class UpdateChecker
             throw new InvalidOperationException("This release has no installer to download.");
         }
 
+        if (update.InstallerSha256 is not { Length: > 0 } expected)
+        {
+            throw new InvalidDataException("GitHub has no checksum for this download, so it can't be checked and wasn't downloaded. Try again later.");
+        }
+
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, Path.GetFileName(update.InstallerName));
+        if (File.Exists(path))
+        {
+            await using var before = File.OpenRead(path);
+            if (Matches(await SHA256.HashDataAsync(before, ct).ConfigureAwait(false)))
+            {
+                return path;
+            }
+        }
+
         using var request = new HttpRequestMessage(HttpMethod.Get, update.InstallerUrl);
         request.Headers.UserAgent.Add(new ProductInfoHeaderValue("ReadyKVM", _current.ToString(3)));
         using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
 
-        var total = response.Content.Headers.ContentLength ?? 0;
+        var total = update.InstallerSize > 0 ? update.InstallerSize : response.Content.Headers.ContentLength ?? 0;
+        long received = 0;
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         await using (var source = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
         await using (var target = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
         {
             var buffer = new byte[81920];
-            long received = 0;
             int read;
             while ((read = await source.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
             {
                 await target.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
                 hash.AppendData(buffer, 0, read);
                 received += read;
+                if (update.InstallerSize > 0 && received > update.InstallerSize)
+                {
+                    break; // more than it should be: it's refused below
+                }
+
                 if (total > 0)
                 {
                     progress?.Report(received / (double)total);
@@ -195,14 +223,15 @@ public sealed class UpdateChecker
             }
         }
 
-        var actual = Convert.ToHexString(hash.GetHashAndReset());
-        if (update.InstallerSha256 is { } expected && !string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
+        if ((update.InstallerSize > 0 && received != update.InstallerSize) || !Matches(hash.GetHashAndReset()))
         {
             File.Delete(path);
-            throw new InvalidDataException("The downloaded installer doesn't match the checksum published on GitHub, so it was deleted.");
+            throw new InvalidDataException("The download doesn't match the size and checksum published on GitHub, so it was deleted. Try again.");
         }
 
         return path;
+
+        bool Matches(byte[] actual) => string.Equals(Convert.ToHexString(actual), expected, StringComparison.OrdinalIgnoreCase);
     }
 
     private static Version Normalize(Version v) => new(v.Major, Math.Max(v.Minor, 0), Math.Max(v.Build, 0));

@@ -9,6 +9,18 @@
       <TextBlock Classes="pageSubtitle" Text="Copy on one PC and paste on another, and drag files from your other PCs onto this one." />
 
       <StackPanel IsVisible="{Binding HasStatus}">
+        <!-- copied files on their way here -->
+        <Border Classes="card note" Margin="0,16,0,0" IsVisible="{Binding Copying}">
+          <Grid ColumnDefinitions="*,Auto">
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock Classes="cardTitle" Text="Copying files to this PC" />
+              <TextBlock Classes="cardText" Text="{Binding CopyingText}" />
+              <ProgressBar Minimum="0" Maximum="1" Value="{Binding CopyingProgress}" Margin="0,10,0,0" />
+            </StackPanel>
+            <Button Grid.Column="1" Content="Cancel" Command="{Binding CancelTransferCommand}" VerticalAlignment="Center" Margin="16,0,0,0" />
+          </Grid>
+        </Border>
+
         <!-- clipboard -->
         <TextBlock Classes="section" Text="Clipboard" />
         <Border Classes="card">
@@ -36,6 +48,15 @@
               </StackPanel>
             </StackPanel>
 
+            <Border Classes="divider" />
+            <Grid ColumnDefinitions="*,Auto" Margin="52,0,0,0" IsEnabled="{Binding ShareClipboard}">
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock Classes="cardTitle" Text="Keep copied passwords on this PC" />
+                <TextBlock Classes="cardText"
+                           Text="Password managers mark what they copy as private. With this on, those copies aren't sent to your other PCs." />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" IsChecked="{Binding KeepPrivateCopies}" />
+            </Grid>
             <Border Classes="divider" />
             <StackPanel Orientation="Horizontal" Spacing="9">
               <Ellipse Classes="dot" Classes.good="{Binding ClipboardWorks}" Classes.bad="{Binding ClipboardBroken}"

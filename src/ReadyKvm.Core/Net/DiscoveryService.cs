@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
@@ -15,7 +14,11 @@ public sealed record DiscoveryAnnouncement(
     string Name,
     int Port,
     bool Trusted,
-    bool Suspended);
+    bool Suspended)
+{
+    /// <summary>It's about to sleep (since 0.10.0; older versions ignore it).</summary>
+    public bool Asleep { get; init; }
+}
 
 /// <summary>
 /// Finds other Ready KVM PCs on the local network with UDP broadcasts. Announcements carry no secrets:
@@ -131,7 +134,7 @@ public sealed class DiscoveryService : IDisposable
             return;
         }
 
-        foreach (var target in BroadcastAddresses())
+        foreach (var target in LocalNetwork.BroadcastAddresses)
         {
             try
             {
@@ -173,6 +176,16 @@ public sealed class DiscoveryService : IDisposable
             }
             catch (SocketException)
             {
+                // The network went away, for example while the PC slept. A moment's rest keeps this from spinning.
+                try
+                {
+                    await Task.Delay(250, _cts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+
                 continue;
             }
 
@@ -191,49 +204,5 @@ public sealed class DiscoveryService : IDisposable
                 Log.Error("Discovery handler failed", ex);
             }
         }
-    }
-
-    /// <summary>The limited broadcast address plus each active IPv4 interface's subnet broadcast address.</summary>
-    private static IEnumerable<IPAddress> BroadcastAddresses()
-    {
-        var result = new HashSet<IPAddress> { IPAddress.Broadcast };
-        try
-        {
-            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
-            {
-                if (nic.OperationalStatus != OperationalStatus.Up || nic.NetworkInterfaceType == NetworkInterfaceType.Loopback)
-                {
-                    continue;
-                }
-
-                foreach (var unicast in nic.GetIPProperties().UnicastAddresses)
-                {
-                    if (unicast.Address.AddressFamily != AddressFamily.InterNetwork || unicast.IPv4Mask is null)
-                    {
-                        continue;
-                    }
-
-                    var ip = unicast.Address.GetAddressBytes();
-                    var mask = unicast.IPv4Mask.GetAddressBytes();
-                    if (mask.All(b => b == 0))
-                    {
-                        continue;
-                    }
-
-                    var broadcast = new byte[4];
-                    for (var i = 0; i < 4; i++)
-                    {
-                        broadcast[i] = (byte)(ip[i] | ~mask[i]);
-                    }
-
-                    result.Add(new IPAddress(broadcast));
-                }
-            }
-        }
-        catch (NetworkInformationException)
-        {
-        }
-
-        return result;
     }
 }

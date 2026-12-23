@@ -12,7 +12,7 @@ namespace ReadyKvm.Linux.Updates;
 /// Updates Ready KVM on Linux from its GitHub releases: downloads the Linux package, checks it against the
 /// checksum GitHub publishes, unpacks it into a private folder, and runs the new version's installer in update
 /// mode. The installer replaces the program (safely, while it runs), the menu entry and the service, and
-/// restarts the service. Settings, pairings and approvals are kept.
+/// restarts the service. Settings, pairings and approvals are kept. It only installs when it's asked to.
 /// </summary>
 internal sealed class LinuxUpdater : IUpdates
 {
@@ -21,24 +21,43 @@ internal sealed class LinuxUpdater : IUpdates
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(10) };
     private readonly UpdateChecker _checker;
+    private readonly string _dataDir;
 
-    public LinuxUpdater()
-        : this(Http, AppInfo.ParsedVersion)
+    public LinuxUpdater(string dataDir)
+        : this(dataDir, Http, AppInfo.ParsedVersion)
     {
     }
 
-    internal LinuxUpdater(HttpClient http, Version current)
+    internal LinuxUpdater(string dataDir, HttpClient http, Version current)
     {
+        _dataDir = dataDir;
         _checker = new UpdateChecker(http, current, UpdatePackages.LinuxX64);
     }
 
     public string CurrentVersion => _checker.CurrentVersion.ToString(3);
 
     /// <summary>The newer release, or null when this is the latest version.</summary>
-    public Task<UpdateInfo?> CheckAsync(CancellationToken ct) => _checker.CheckAsync(ct);
+    public async Task<UpdateInfo?> CheckAsync(CancellationToken ct)
+    {
+        var update = await _checker.CheckAsync(ct).ConfigureAwait(false);
+        UpdateMemory.Change(_dataDir, m => m with { LastCheckUtc = DateTime.UtcNow });
+        return update;
+    }
+
+    public UpdateMemory Memory => UpdateMemory.Load(_dataDir);
+
+    public void Skip(string? version)
+    {
+        UpdateMemory.Change(_dataDir, m => m with { SkipVersion = version });
+        Log.Info(version is null ? "No version is skipped any more" : $"Version {version} is skipped");
+    }
+
+    public (bool Installed, string Text)? TakeOutcome() => UpdateMemory.TakeOutcome(_dataDir, CurrentVersion);
 
     /// <summary>Downloads, checks and installs <paramref name="update"/>. Throws, saying why, if it can't.</summary>
-    public async Task InstallAsync(UpdateInfo update, IProgress<string> status, CancellationToken ct)
+    /// <param name="waits">Asked once it's downloaded: why it can't be installed right now, or null.</param>
+    /// <param name="ct">Stops the download. Once the installer runs, it isn't stopped any more.</param>
+    public async Task InstallAsync(UpdateInfo update, IProgress<UpdateProgress> status, Func<Task<string?>>? waits, CancellationToken ct)
     {
         if (!OperatingSystem.IsLinux())
         {
@@ -55,38 +74,76 @@ internal sealed class LinuxUpdater : IUpdates
             throw new InvalidOperationException($"Version {update.Version.ToString(3)} has no Linux download yet.");
         }
 
+        var version = update.Version.ToString(3);
         var work = WorkDirectory();
-        if (Directory.Exists(work))
-        {
-            Directory.Delete(work, recursive: true);
-        }
-
+        var unpacked = Path.Combine(work, "package");
         Directory.CreateDirectory(work, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        TryDelete(unpacked);
+        var keepDownload = false;
         try
         {
-            status.Report("Downloading the update…");
-            var progress = new Progress<double>(p => status.Report($"Downloading the update… {p:P0}"));
+            status.Report(new UpdateProgress($"Downloading version {version}…", 0, CanCancel: true));
+            var shown = -1;
+            var progress = new Report(p =>
+            {
+                var percent = (int)(p * 100);
+                if (percent > shown)
+                {
+                    shown = percent;
+                    status.Report(new UpdateProgress($"Downloading version {version}… {percent}%", p, CanCancel: true));
+                }
+            });
             var tarball = await _checker.DownloadInstallerAsync(update, work, progress, ct).ConfigureAwait(false);
+            if (waits is not null && await waits().ConfigureAwait(false) is { } reason)
+            {
+                keepDownload = true;
+                throw new UpdateWaitsException(reason);
+            }
 
-            status.Report("Unpacking the update…");
-            var package = Unpack(tarball, Path.Combine(work, "package"));
+            ct.ThrowIfCancellationRequested();
+            status.Report(new UpdateProgress("Unpacking the update…"));
+            var package = Unpack(tarball, unpacked);
 
-            status.Report("Installing the update…");
+            status.Report(new UpdateProgress($"Installing version {version}…"));
             Log.Info($"Updating to {update.Tag} from {update.InstallerName}");
-            await RunInstallerAsync(package, ct).ConfigureAwait(false);
+            UpdateMemory.Change(_dataDir, m => m with { Installing = version });
+            try
+            {
+                await RunInstallerAsync(package, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch
+            {
+                UpdateMemory.Change(_dataDir, m => m with { Installing = null }); // it's said right here
+                throw;
+            }
+
             Log.Info($"Updated to {update.Tag}");
         }
         finally
         {
-            try
+            TryDelete(keepDownload ? unpacked : work);
+        }
+    }
+
+    private static void TryDelete(string folder)
+    {
+        try
+        {
+            if (Directory.Exists(folder))
             {
-                Directory.Delete(work, recursive: true);
-            }
-            catch (IOException)
-            {
-                // Cleaned up next time.
+                Directory.Delete(folder, recursive: true);
             }
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Cleaned up next time.
+        }
+    }
+
+    /// <summary>Reports at once, in order (Progress&lt;T&gt; may report late, over what came after it).</summary>
+    private sealed class Report(Action<double> report) : IProgress<double>
+    {
+        void IProgress<double>.Report(double value) => report(value);
     }
 
     /// <summary>

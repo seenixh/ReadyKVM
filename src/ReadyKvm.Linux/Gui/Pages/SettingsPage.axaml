@@ -31,14 +31,6 @@
               </StackPanel>
               <ToggleSwitch Grid.Column="1" IsChecked="{Binding ShowNotifications}" />
             </Grid>
-            <Border Classes="divider" />
-            <Grid ColumnDefinitions="*,Auto" Margin="52,0,0,0">
-              <StackPanel VerticalAlignment="Center">
-                <TextBlock Classes="cardTitle" Text="Check for updates automatically" />
-                <TextBlock Classes="cardText" Text="Ready KVM asks GitHub twice a day. Nothing about you or your PCs is sent." />
-              </StackPanel>
-              <ToggleSwitch Grid.Column="1" IsChecked="{Binding CheckForUpdates}" />
-            </Grid>
           </StackPanel>
         </StackPanel>
       </Border>
@@ -69,6 +61,33 @@
             <Border Classes="divider" />
             <Grid ColumnDefinitions="*,Auto" Margin="52,0,0,0">
               <StackPanel VerticalAlignment="Center">
+                <TextBlock Classes="cardTitle" Text="Size of the corners" />
+                <TextBlock Classes="cardText"
+                           Text="How far from a corner the pointer is held. Larger if it still slips over when you go for a corner." />
+              </StackPanel>
+              <ComboBox Grid.Column="1" Width="120" Margin="16,0,0,0" VerticalAlignment="Center" SelectedIndex="{Binding CornerSizeIndex}"
+                        IsEnabled="{Binding BlockCorners}">
+                <ComboBoxItem Content="Small" />
+                <ComboBoxItem Content="Normal" />
+                <ComboBoxItem Content="Large" />
+              </ComboBox>
+            </Grid>
+            <Border Classes="divider" />
+            <Grid ColumnDefinitions="*,Auto" Margin="52,0,0,0">
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock Classes="cardTitle" Text="Resistance at the screen edge" />
+                <TextBlock Classes="cardText"
+                           Text="Light: brushing past the edge doesn't switch PCs, but any real push does, right away. Firm takes a harder push. A push that goes on always gets through. When this PC's own pointer leaves its screen, the desktop decides, so this counts when the pointer comes from another PC's screen." />
+              </StackPanel>
+              <ComboBox Grid.Column="1" Width="120" Margin="16,0,0,0" VerticalAlignment="Center" SelectedIndex="{Binding EdgeResistanceIndex}">
+                <ComboBoxItem Content="Off" />
+                <ComboBoxItem Content="Light" />
+                <ComboBoxItem Content="Firm" />
+              </ComboBox>
+            </Grid>
+            <Border Classes="divider" />
+            <Grid ColumnDefinitions="*,Auto" Margin="52,0,0,0">
+              <StackPanel VerticalAlignment="Center">
                 <TextBlock Classes="cardTitle" Text="Keyboard shortcuts" />
                 <TextBlock Classes="cardText"
                            Text="Ctrl+Alt+Home brings the pointer back, Ctrl+Alt+F1 to F4 jumps to the first to fourth PC in the layout, and Ctrl+Alt+P pauses or resumes sharing. On Wayland they work while the pointer is on another PC." />
@@ -79,8 +98,37 @@
         </Border>
       </StackPanel>
 
+      <!-- sleeping and locking -->
+      <StackPanel IsVisible="{Binding HasStatus}">
+        <TextBlock Classes="section" Text="Sleeping and locking" />
+        <Border Classes="card">
+          <StackPanel>
+            <Grid ColumnDefinitions="Auto,*,Auto">
+              <Border Classes="badge">
+                <Path Classes="icon" Data="{StaticResource IconPower}" />
+              </Border>
+              <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                <TextBlock Classes="cardTitle" Text="Wake a sleeping PC by going to it" />
+                <TextBlock Classes="cardText"
+                           Text="Push the pointer towards it, use its shortcut, or click Wake under Devices. The sleeping PC's network adapter must allow it (Wake-on-LAN); many do over a cable, few over Wi-Fi. On GNOME, use the shortcut or Wake." />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="2" IsChecked="{Binding WakeSleepingPcs}" />
+            </Grid>
+            <Border Classes="divider" />
+            <Grid ColumnDefinitions="*,Auto" Margin="52,0,0,0">
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock Classes="cardTitle" Text="Lock this PC with the others" />
+                <TextBlock Classes="cardText"
+                           Text="When you lock one of your Windows PCs yourself (Windows key + L), this PC's screen locks too, if this desktop has a lock screen." />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" IsChecked="{Binding LockTogether}" />
+            </Grid>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+
       <!-- updates -->
-      <TextBlock Classes="section" Text="Updates" />
+      <TextBlock Classes="section" Text="Updates and source code" />
       <Border Classes="card">
         <StackPanel>
           <Grid ColumnDefinitions="Auto,*,Auto">
@@ -89,25 +137,55 @@
             </Border>
             <StackPanel Grid.Column="1" VerticalAlignment="Center">
               <TextBlock Classes="cardTitle" Text="{Binding VersionText}" />
-              <TextBlock Classes="cardText" Text="{Binding UpdateStatus}" IsVisible="{Binding HasUpdateStatus}" />
+              <TextBlock Classes="cardText" Text="{Binding LastCheckedText}" />
             </StackPanel>
             <Button Grid.Column="2" Content="Check for updates" Command="{Binding CheckCommand}" Margin="16,0,0,0" />
           </Grid>
-          <ProgressBar IsIndeterminate="True" IsVisible="{Binding Installing}" Margin="52,12,0,0" />
+          <TextBlock Classes="good" Text="{Binding UpdatedText}" IsVisible="{Binding WasUpdated}" FontWeight="SemiBold"
+                     TextWrapping="Wrap" Margin="52,10,0,0" />
+          <TextBlock Text="{Binding UpdateStatus}" IsVisible="{Binding HasUpdateStatus}" TextWrapping="Wrap" FontSize="13"
+                     Margin="52,10,0,0" />
+          <TextBlock Text="{Binding UpdateProblem}" IsVisible="{Binding HasUpdateProblem}" TextWrapping="Wrap" FontSize="13"
+                     Foreground="{DynamicResource BadBrush}" Margin="52,10,0,0" />
 
           <Border Classes="card note" Margin="52,14,0,0" IsVisible="{Binding HasUpdate}">
             <StackPanel>
               <TextBlock Classes="cardTitle" Text="{Binding UpdateTitle}" FontWeight="SemiBold" />
-              <TextBlock Classes="cardText" Text="{Binding UpdateNotes}" IsVisible="{Binding HasUpdateNotes}"
-                         Margin="0,6,0,0" />
-              <TextBlock Classes="cardText" Margin="0,8,0,0"
-                         Text="Installing replaces Ready KVM and restarts it. Your settings and paired PCs are kept." />
-              <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,12,0,0">
-                <Button Classes="accent" Content="Install update" Command="{Binding InstallCommand}" />
-                <Button Content="What's new" Command="{Binding ReleaseNotesCommand}" />
-              </StackPanel>
+              <ScrollViewer MaxHeight="200" Margin="0,6,0,0" IsVisible="{Binding HasUpdateNotes}">
+                <SelectableTextBlock Classes="cardText" Text="{Binding UpdateNotes}" Margin="0,0,16,0" />
+              </ScrollViewer>
+              <ProgressBar Minimum="0" Maximum="1" Value="{Binding Progress}" IsIndeterminate="{Binding ProgressUnknown}"
+                           IsVisible="{Binding Installing}" Margin="0,12,0,0" />
+              <WrapPanel Margin="0,12,0,0">
+                <Button Classes="accent" Content="{Binding InstallText}" Command="{Binding InstallCommand}"
+                        IsVisible="{Binding !Installing}" Margin="0,0,8,6" />
+                <Button Content="Cancel" Command="{Binding CancelDownloadCommand}" IsVisible="{Binding CanCancelDownload}" Margin="0,0,8,6" />
+                <Button Content="Release page" Command="{Binding ReleaseNotesCommand}" Margin="0,0,8,6" />
+                <Button Content="{Binding SkipText}" Command="{Binding SkipCommand}" Margin="0,0,8,6" />
+              </WrapPanel>
+              <TextBlock Classes="cardText" Margin="0,4,0,0"
+                         Text="Installing takes a few seconds: Ready KVM restarts, and your other PCs lose this one until it's back. Your settings and paired PCs are kept." />
             </StackPanel>
           </Border>
+
+          <StackPanel IsVisible="{Binding HasStatus}">
+            <Border Classes="divider" />
+            <Grid ColumnDefinitions="*,Auto" Margin="52,0,0,0">
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock Classes="cardTitle" Text="Check for updates automatically" />
+                <TextBlock Classes="cardText"
+                           Text="About once a day, in the background." />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" IsChecked="{Binding CheckForUpdates}" />
+            </Grid>
+          </StackPanel>
+          <TextBlock Classes="cardText" Margin="52,12,0,0"
+                     Text="Updates are installed only when you click Download and install. A check sends only a request to GitHub for the newest release, like opening the releases page in a browser. Nothing about you or your PCs." />
+          <StackPanel Orientation="Horizontal" Spacing="18" Margin="52,10,0,0">
+            <Button Classes="link" Content="Source code" Command="{Binding OpenWebsiteCommand}" FontSize="12.5" />
+            <Button Classes="link" Content="All releases" Command="{Binding OpenReleasesCommand}" FontSize="12.5" />
+            <Button Classes="link" Content="Report a problem or suggest an idea" Command="{Binding OpenIssuesCommand}" FontSize="12.5" />
+          </StackPanel>
         </StackPanel>
       </Border>
 
@@ -134,10 +212,27 @@
         </Border>
       </StackPanel>
 
-      <!-- activity -->
-      <TextBlock Classes="section" Text="Recent activity" />
+      <!-- problems and logs -->
+      <TextBlock Classes="section" Text="Problems and logs" />
       <Border Classes="card">
         <StackPanel>
+          <TextBlock Classes="cardText" Margin="0"
+                     Text="Ready KVM keeps a log of what it does and what goes wrong: errors and crashes with their details, connections, and updates. To have a problem looked at, save the logs in one file and send it, or report the problem on GitHub with the file attached." />
+          <WrapPanel Margin="0,12,0,0">
+            <Button Content="Save logs…" Command="{Binding SaveLogsCommand}" Margin="0,0,8,6"
+                    ToolTip.Tip="Saves the logs, with this copy's version and system, in one text file to send" />
+            <Button Content="Report a problem…" Command="{Binding ReportProblemCommand}" Margin="0,0,8,6"
+                    ToolTip.Tip="Saves the logs, then opens GitHub's form for a new issue, to attach them to (a free GitHub account is needed to post)" />
+            <Button Content="Open the log folder" Command="{Binding OpenLogsCommand}" Margin="0,0,8,6" />
+          </WrapPanel>
+          <Grid ColumnDefinitions="*,Auto" Margin="0,6,0,0" IsVisible="{Binding HasSavedLogs}">
+            <SelectableTextBlock Text="{Binding SavedLogsText}" TextWrapping="Wrap" FontSize="13" VerticalAlignment="Center" />
+            <Button Grid.Column="1" Content="Show in folder" Command="{Binding ShowSavedLogsCommand}" VerticalAlignment="Center" Margin="16,0,0,0" />
+          </Grid>
+          <TextBlock Classes="cardTitle" Text="What the logs leave out" Margin="0,12,0,0" />
+          <TextBlock Classes="cardText"
+                     Text="Your personal details are masked before anything is written: your user name and home folder, the names of your PCs and networks, email addresses, IP and hardware addresses, and IDs. Your PCs are called &lt;pc&gt;, &lt;pc-2&gt; and so on, so it stays clear which one did what. What you copy, type or drag, and the names of files, are never logged. The file is plain text, so you can read it before you send it." />
+          <TextBlock Classes="cardTitle" Text="Recent activity" Margin="0,16,0,8" />
           <Border Classes="well" IsVisible="{Binding HasActivity}">
             <SelectableTextBlock Classes="mono" Text="{Binding Activity}" FontSize="11.5" TextWrapping="Wrap"
                                  LineHeight="17" />
@@ -145,7 +240,6 @@
           <TextBlock Classes="cardText" Text="Nothing logged yet." IsVisible="{Binding !HasActivity}" Margin="0" />
           <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,12,0,0">
             <Button Content="Refresh" Command="{Binding RefreshActivityCommand}" />
-            <Button Content="Open the log folder" Command="{Binding OpenLogsCommand}" />
             <Button Content="Restart Ready KVM" Command="{Binding RestartServiceCommand}" />
           </StackPanel>
         </StackPanel>

@@ -75,7 +75,13 @@ public sealed class TrustedNetworkMonitor : IDisposable
     {
         try
         {
-            Volatile.Write(ref _current, _source());
+            var networks = _source();
+            foreach (var network in networks)
+            {
+                LogPrivacy.AddNetwork(network.Name);
+            }
+
+            Volatile.Write(ref _current, networks);
         }
         catch (Exception ex)
         {

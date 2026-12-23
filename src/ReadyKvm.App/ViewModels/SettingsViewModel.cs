@@ -5,6 +5,8 @@ using System.Windows.Input;
 using ReadyKvm.App.Services;
 using ReadyKvm.Core;
 using ReadyKvm.Core.Diagnostics;
+using ReadyKvm.Core.Settings;
+using ReadyKvm.Windows;
 using ReadyKvm.Windows.Updates;
 
 namespace ReadyKvm.App.ViewModels;
@@ -15,6 +17,11 @@ public sealed class SettingsViewModel : ObservableObject
     private readonly string? _profile;
     private bool? _lockScreenChanging; // what the switch was turned to, while Windows sets it up
     private string? _lockScreenProblem;
+    private string? _savedLogs;
+    private bool _savingLogs;
+
+    /// <summary>The sizes of a corner to choose from, in pixels.</summary>
+    private static readonly int[] Corners = [10, AppSettings.DefaultCornerPixels, 80];
 
     public SettingsViewModel(ReadyKvmHost host, string? profile, UpdatesModel updates)
     {
@@ -24,12 +31,14 @@ public sealed class SettingsViewModel : ObservableObject
 
         OpenLogsCommand = new RelayCommand(() =>
         {
-            var folder = Path.GetDirectoryName(Log.FilePath);
-            if (folder is not null)
+            if (Log.FilePath is { } log)
             {
-                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = true });
+                Reports.ShowInFolder(log);
             }
         });
+        SaveLogsCommand = new RelayCommand(async () => await SaveLogsAsync(report: false), () => !_savingLogs);
+        ReportProblemCommand = new RelayCommand(async () => await SaveLogsAsync(report: true), () => !_savingLogs);
+        ShowSavedLogsCommand = new RelayCommand(() => Reports.ShowInFolder(_savedLogs!), () => _savedLogs is not null);
     }
 
     /// <summary>The Updates and source code card.</summary>
@@ -68,6 +77,47 @@ public sealed class SettingsViewModel : ObservableObject
     {
         get => _host.Settings.Current.BlockCornerSwitching;
         set => _host.Settings.Update(s => s.BlockCornerSwitching = value);
+    }
+
+    /// <summary>How big the corners are: small, normal or large.</summary>
+    public int CornerSizeIndex
+    {
+        get
+        {
+            var pixels = _host.Settings.Current.CornerPixels;
+            return Array.IndexOf(Corners, Corners.MinBy(c => Math.Abs(c - pixels)));
+        }
+        set
+        {
+            if (value >= 0 && value < Corners.Length)
+            {
+                _host.Settings.Update(s => s.CornerPixels = Corners[value]);
+            }
+        }
+    }
+
+    public int EdgeResistanceIndex
+    {
+        get => (int)_host.Settings.Current.EdgeResistance;
+        set
+        {
+            if (Enum.IsDefined((EdgeResistance)value))
+            {
+                _host.Settings.Update(s => s.EdgeResistance = (EdgeResistance)value);
+            }
+        }
+    }
+
+    public bool WakeSleepingPcs
+    {
+        get => _host.Settings.Current.WakeSleepingPcs;
+        set => _host.Settings.Update(s => s.WakeSleepingPcs = value);
+    }
+
+    public bool LockTogether
+    {
+        get => _host.Settings.Current.LockTogether;
+        set => _host.Settings.Update(s => s.LockTogether = value);
     }
 
     /// <summary>
@@ -160,7 +210,52 @@ public sealed class SettingsViewModel : ObservableObject
 
     public string Version => $"Ready KVM {Updates.CurrentVersionText}";
 
+    // ---- problems and logs
+
     public ICommand OpenLogsCommand { get; }
+
+    public ICommand SaveLogsCommand { get; }
+
+    public ICommand ReportProblemCommand { get; }
+
+    public ICommand ShowSavedLogsCommand { get; }
+
+    /// <summary>Where the logs were last saved to, while the app runs: the card says so.</summary>
+    public string? SavedLogsText => _savedLogs is null ? null : $"Saved to {_savedLogs}";
+
+    /// <summary>Saves the logs and says where; to report a problem, it also opens GitHub's form for a new issue.</summary>
+    private async Task SaveLogsAsync(bool report)
+    {
+        _savingLogs = true;
+        try
+        {
+            var helper = ServiceSetup.IsRunning() ? "on" : "off";
+            if (await Reports.SaveAsync(_host, Updates.CurrentVersionText, helper) is not { } path)
+            {
+                return;
+            }
+
+            _savedLogs = path;
+            RaiseAll();
+            if (report)
+            {
+                var url = LogReport.IssueUrl(ProjectLinks.IssuesUrl, Updates.CurrentVersionText, WindowsInfo.Text, "In Ready KVM: Settings › Problems and logs › Save logs…");
+                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+                Reports.Say("Report a problem", $"The logs are saved in one file.\n\nIt's here: {path}\n\nGitHub's form for a new issue is opening in your "
+                    + "browser (posting needs a free GitHub account). Say what happened, then drag the file into the form's box to attach it.", path);
+            }
+            else
+            {
+                Reports.Say("Logs saved", $"The logs are saved in one file.\n\nIt's here: {path}\n\nSend it to whoever is looking into the problem, or attach it to a "
+                    + "report on GitHub. Open it first if you'd like to see what's in it: your personal details are masked.", path);
+            }
+        }
+        finally
+        {
+            _savingLogs = false;
+            CommandManager.InvalidateRequerySuggested();
+        }
+    }
 
     public void Refresh()
     {

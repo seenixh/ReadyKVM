@@ -14,18 +14,19 @@ internal sealed class TrayIcon : IDisposable
     private string? _balloonPath;
     private Action? _balloonAction;
 
-    public TrayIcon(Action open, Action<bool> setPaused, Action returnHome, Action exit)
+    public TrayIcon(Action open, Action<bool> setPaused, Action returnHome, Action lockAll, Action exit)
     {
         var menu = new Forms.ContextMenuStrip();
         _statusItem = new Forms.ToolStripMenuItem("Ready KVM") { Enabled = false };
         var openItem = new Forms.ToolStripMenuItem("Open Ready KVM", null, (_, _) => open());
         openItem.Font = new System.Drawing.Font(openItem.Font, System.Drawing.FontStyle.Bold);
         var homeItem = new Forms.ToolStripMenuItem("Bring pointer back to this PC", null, (_, _) => returnHome());
+        var lockItem = new Forms.ToolStripMenuItem("Lock all PCs", null, (_, _) => lockAll());
         _pauseItem = new Forms.ToolStripMenuItem("Pause sharing on this PC") { CheckOnClick = true };
         _pauseItem.Click += (_, _) => setPaused(_pauseItem.Checked);
         var exitItem = new Forms.ToolStripMenuItem("Exit", null, (_, _) => exit());
 
-        menu.Items.AddRange([_statusItem, new Forms.ToolStripSeparator(), openItem, homeItem, _pauseItem, new Forms.ToolStripSeparator(), exitItem]);
+        menu.Items.AddRange([_statusItem, new Forms.ToolStripSeparator(), openItem, homeItem, _pauseItem, lockItem, new Forms.ToolStripSeparator(), exitItem]);
 
         _icon = new Forms.NotifyIcon
         {

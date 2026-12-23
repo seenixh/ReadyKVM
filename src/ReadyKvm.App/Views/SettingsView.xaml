@@ -238,6 +238,44 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
+                            <TextBlock Text="&#xE740;" Style="{StaticResource Glyph}" FontSize="18" Margin="0,0,16,0" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="Size of the corners" Style="{StaticResource CardTitle}" />
+                                <TextBlock Text="How far from a corner the pointer is held. Larger if it still slips over when you go for a corner." Style="{StaticResource CardDescription}" />
+                            </StackPanel>
+                            <ComboBox Grid.Column="2" Width="130" Margin="16,0,0,0" VerticalAlignment="Center" SelectedIndex="{Binding CornerSizeIndex}" IsEnabled="{Binding BlockCornerSwitching}"
+                                      AutomationProperties.Name="Size of the corners">
+                                <ComboBoxItem Content="Small" />
+                                <ComboBoxItem Content="Normal" />
+                                <ComboBoxItem Content="Large" />
+                            </ComboBox>
+                        </Grid>
+                        <Border Style="{StaticResource Divider}" />
+                        <Grid Style="{StaticResource SettingLine}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="&#xE7C2;" Style="{StaticResource Glyph}" FontSize="18" Margin="0,0,16,0" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="Resistance at the screen edge" Style="{StaticResource CardTitle}" />
+                                <TextBlock Text="Light: brushing past the edge doesn't switch PCs, but any real push does, right away. Firm takes a harder push. A push that goes on always gets through." Style="{StaticResource CardDescription}" />
+                            </StackPanel>
+                            <ComboBox Grid.Column="2" Width="130" Margin="16,0,0,0" VerticalAlignment="Center" SelectedIndex="{Binding EdgeResistanceIndex}"
+                                      AutomationProperties.Name="Resistance at the screen edge">
+                                <ComboBoxItem Content="Off" />
+                                <ComboBoxItem Content="Light" />
+                                <ComboBoxItem Content="Firm" />
+                            </ComboBox>
+                        </Grid>
+                        <Border Style="{StaticResource Divider}" />
+                        <Grid Style="{StaticResource SettingLine}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
@@ -298,6 +336,42 @@
                             </StackPanel>
                             <CheckBox Grid.Column="2" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding LockScreenOn}"
                                       IsEnabled="{Binding CanChangeLockScreen}" AutomationProperties.Name="Use this PC's lock screen and admin windows from other PCs" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- ================= Sleeping and locking ================= -->
+                <Border Style="{StaticResource SectionCard}">
+                    <StackPanel>
+                        <TextBlock Text="Sleeping and locking" Style="{StaticResource SectionTitle}" />
+                        <Grid Style="{StaticResource SettingLine}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="&#xE7E8;" Style="{StaticResource Glyph}" FontSize="18" Margin="0,0,16,0" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="Wake a sleeping PC by pushing the pointer towards it" Style="{StaticResource CardTitle}" />
+                                <TextBlock Text="Or with its shortcut, or Wake on the Devices page. The sleeping PC's network adapter must allow it (Wake-on-LAN, in its BIOS and in Device Manager); many do over a cable, few over Wi-Fi." Style="{StaticResource CardDescription}" />
+                            </StackPanel>
+                            <CheckBox Grid.Column="2" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding WakeSleepingPcs}"
+                                      AutomationProperties.Name="Wake a sleeping PC by pushing the pointer towards it" />
+                        </Grid>
+                        <Border Style="{StaticResource Divider}" />
+                        <Grid Style="{StaticResource SettingLine}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="&#xE72E;" Style="{StaticResource Glyph}" FontSize="18" Margin="0,0,16,0" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="Lock all PCs together" Style="{StaticResource CardTitle}" />
+                                <TextBlock Text="When you lock this PC (Windows key + L), your other PCs lock too, and the other way round if it's on there. Not when a PC locks itself after a while, or when you lock it from another PC." Style="{StaticResource CardDescription}" />
+                            </StackPanel>
+                            <CheckBox Grid.Column="2" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding LockTogether}"
+                                      AutomationProperties.Name="Lock all PCs together" />
                         </Grid>
                     </StackPanel>
                 </Border>
@@ -386,6 +460,44 @@
                     </StackPanel>
                 </Border>
 
+                <!-- ================= Problems and logs ================= -->
+                <Border x:Name="LogsCard" Style="{StaticResource SectionCard}">
+                    <StackPanel>
+                        <TextBlock Text="Problems and logs" Style="{StaticResource SectionTitle}" />
+                        <TextBlock Style="{StaticResource Caption}"
+                                   Text="Ready KVM keeps a log of what it does and what goes wrong: errors and crashes with their details, connections, and updates. To have a problem looked at, save the logs in one file and send it, or report the problem on GitHub with the file attached." />
+                        <WrapPanel Margin="0,12,0,0">
+                            <Button Command="{Binding SaveLogsCommand}" Margin="0,0,8,8"
+                                    ToolTip="Saves the logs, with this copy's version and Windows, in one text file to send">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Style="{StaticResource ButtonGlyph}" Text="&#xE74E;" />
+                                    <TextBlock Text="Save logs…" />
+                                </StackPanel>
+                            </Button>
+                            <Button Command="{Binding ReportProblemCommand}" Margin="0,0,8,8"
+                                    ToolTip="Saves the logs, then opens GitHub's form for a new issue, to attach them to (a free GitHub account is needed to post)">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Style="{StaticResource ButtonGlyph}" Text="&#xEBE8;" />
+                                    <TextBlock Text="Report a problem…" />
+                                </StackPanel>
+                            </Button>
+                            <Button Command="{Binding OpenLogsCommand}" Margin="0,0,8,8" ToolTip="Shows readykvm.log, where Ready KVM writes its log">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Style="{StaticResource ButtonGlyph}" Text="&#xE838;" />
+                                    <TextBlock Text="Open the log folder" />
+                                </StackPanel>
+                            </Button>
+                        </WrapPanel>
+                        <DockPanel Margin="0,0,0,8" Visibility="{Binding SavedLogsText, Converter={StaticResource HasText}}">
+                            <Button DockPanel.Dock="Right" Content="Show in folder" Command="{Binding ShowSavedLogsCommand}" VerticalAlignment="Center" Margin="8,0,0,0" />
+                            <TextBlock Text="{Binding SavedLogsText}" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                        </DockPanel>
+                        <TextBlock Text="What the logs leave out" Style="{StaticResource SmallHeading}" Margin="0,4,0,2" />
+                        <TextBlock Style="{StaticResource Caption}"
+                                   Text="Your personal details are masked before anything is written: your Windows user name and user folder, the names of your PCs and networks, email addresses, IP and hardware addresses, and IDs. Your PCs are called &lt;pc&gt;, &lt;pc-2&gt; and so on, so it stays clear which one did what. What you copy, type or drag, and the names of files, are never logged. The file is plain text, so you can read it before you send it." />
+                    </StackPanel>
+                </Border>
+
                 <!-- ================= About this PC ================= -->
                 <Border Style="{StaticResource SectionCard}">
                     <StackPanel>
@@ -406,14 +518,9 @@
                                            Visibility="{Binding HasPortError, Converter={StaticResource BoolToVisibility}}" />
                             </StackPanel>
                         </DockPanel>
-                        <DockPanel Margin="0,0,0,8">
+                        <DockPanel Margin="0,0,0,4">
                             <TextBlock Text="Version" Width="150" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                             <TextBlock Text="{Binding Version}" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-                        </DockPanel>
-                        <DockPanel Margin="0,0,0,4">
-                            <TextBlock Text="Log" Width="150" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                            <Button Content="Open log folder" HorizontalAlignment="Left" Command="{Binding OpenLogsCommand}"
-                                    ToolTip="Opens the folder with Ready KVM's log, to look into a problem or to send with a report" />
                         </DockPanel>
                     </StackPanel>
                 </Border>

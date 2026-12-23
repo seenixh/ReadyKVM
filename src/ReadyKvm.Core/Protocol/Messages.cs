@@ -31,6 +31,9 @@ public enum MessageType : byte
     FileCancel = 45,
 
     LayoutUpdate = 50,
+
+    /// <summary>Added in 0.10.0: only sent to PCs that run at least that version (older ones close the connection).</summary>
+    Lock = 60,
 }
 
 public enum MouseButton : byte
@@ -51,6 +54,10 @@ public interface IMessage
 }
 
 /// <summary>Describes a machine: its name, monitors and whether sharing is currently paused on it.</summary>
+/// <remarks>
+/// <see cref="Asleep"/> (it's about to sleep) and <see cref="WakeAddresses"/> (the hardware addresses to wake it with) were
+/// added in 0.10.0, at the end: older versions ignore them, and don't send them.
+/// </remarks>
 public sealed record PeerInfoMessage(
     string Name,
     string AppVersion,
@@ -58,7 +65,14 @@ public sealed record PeerInfoMessage(
     bool Suspended,
     string? SuspendReason) : IMessage
 {
+    /// <summary>More addresses than this aren't sent.</summary>
+    public const int MaxWakeAddresses = 4;
+
     public MessageType Type => MessageType.PeerInfo;
+
+    public bool Asleep { get; init; }
+
+    public IReadOnlyList<byte[]> WakeAddresses { get; init; } = [];
 
     public void WriteBody(PacketWriter w)
     {
@@ -68,7 +82,13 @@ public sealed record PeerInfoMessage(
             w.I32(m.Left).I32(m.Top).I32(m.Right).I32(m.Bottom);
         }
 
-        w.Bool(Suspended).String(SuspendReason);
+        w.Bool(Suspended).String(SuspendReason).Bool(Asleep);
+        var addresses = Math.Min(WakeAddresses.Count, MaxWakeAddresses);
+        w.I32(addresses);
+        for (var i = 0; i < addresses; i++)
+        {
+            w.Bytes(WakeAddresses[i]);
+        }
     }
 
     public static PeerInfoMessage Read(PacketReader r)
@@ -87,7 +107,30 @@ public sealed record PeerInfoMessage(
             monitors[i] = new ScreenRect(r.I32(), r.I32(), r.I32(), r.I32());
         }
 
-        return new PeerInfoMessage(name, version, monitors, r.Bool(), r.String());
+        var suspended = r.Bool();
+        var reason = r.String();
+        if (r.Remaining < 5)
+        {
+            return new PeerInfoMessage(name, version, monitors, suspended, reason);
+        }
+
+        var asleep = r.Bool();
+        var addresses = r.I32();
+        if (addresses is < 0 or > MaxWakeAddresses)
+        {
+            throw new InvalidDataException("Invalid list of hardware addresses.");
+        }
+
+        var wake = new List<byte[]>();
+        for (var i = 0; i < addresses; i++)
+        {
+            if (r.RequiredBytes() is { Length: 6 } address)
+            {
+                wake.Add(address);
+            }
+        }
+
+        return new PeerInfoMessage(name, version, monitors, suspended, reason) { Asleep = asleep, WakeAddresses = wake };
     }
 }
 
@@ -293,22 +336,32 @@ public sealed record ClipboardFilesMessage(Guid OfferId, long Timestamp, FileMan
     public static ClipboardFilesMessage Read(PacketReader r) => new(r.Guid(), r.I64(), FileManifest.Read(r));
 }
 
-public sealed record FileRequestMessage(Guid TransferId, Guid OfferId) : IMessage
+/// <summary>Asks for the files of an offer.</summary>
+/// <remarks>
+/// <see cref="TakesPartial"/> was added in 0.10.0, at the end of the message (older versions ignore it, and don't send
+/// it): the asking PC understands <see cref="FileDoneMessage.Skipped"/>, so a file that can't be read is left out and
+/// reported instead of stopping the whole copy.
+/// </remarks>
+public sealed record FileRequestMessage(Guid TransferId, Guid OfferId, bool TakesPartial = false) : IMessage
 {
     public MessageType Type => MessageType.FileRequest;
 
-    public void WriteBody(PacketWriter w) => w.Guid(TransferId).Guid(OfferId);
+    public void WriteBody(PacketWriter w) => w.Guid(TransferId).Guid(OfferId).Bool(TakesPartial);
 
-    public static FileRequestMessage Read(PacketReader r) => new(r.Guid(), r.Guid());
+    public static FileRequestMessage Read(PacketReader r) => new(r.Guid(), r.Guid(), r.Remaining > 0 && r.Bool());
 }
 
-public sealed record FileHeaderMessage(Guid TransferId, int Index, string RelativePath, long Size, bool IsDirectory) : IMessage
+/// <summary>A file (its contents follow) or a folder.</summary>
+/// <remarks>The date it was last changed was added in 0.10.0, at the end; 0 means it isn't known.</remarks>
+public sealed record FileHeaderMessage(Guid TransferId, int Index, string RelativePath, long Size, bool IsDirectory, long ModifiedUtcTicks = 0) : IMessage
 {
     public MessageType Type => MessageType.FileHeader;
 
-    public void WriteBody(PacketWriter w) => w.Guid(TransferId).I32(Index).String(RelativePath).I64(Size).Bool(IsDirectory);
+    public void WriteBody(PacketWriter w) =>
+        w.Guid(TransferId).I32(Index).String(RelativePath).I64(Size).Bool(IsDirectory).I64(ModifiedUtcTicks);
 
-    public static FileHeaderMessage Read(PacketReader r) => new(r.Guid(), r.I32(), r.RequiredString(), r.I64(), r.Bool());
+    public static FileHeaderMessage Read(PacketReader r) =>
+        new(r.Guid(), r.I32(), r.RequiredString(), r.I64(), r.Bool(), r.Remaining >= 8 ? r.I64() : 0);
 }
 
 public sealed record FileChunkMessage(Guid TransferId, int Index, byte[] Data) : IMessage
@@ -320,13 +373,54 @@ public sealed record FileChunkMessage(Guid TransferId, int Index, byte[] Data) :
     public static FileChunkMessage Read(PacketReader r) => new(r.Guid(), r.I32(), r.RequiredBytes());
 }
 
-public sealed record FileDoneMessage(Guid TransferId) : IMessage
+/// <summary>Everything was sent.</summary>
+/// <remarks>
+/// <see cref="Skipped"/> was added in 0.10.0, at the end: the files that couldn't be read, which were left out. Only
+/// sent to a PC that asked with <see cref="FileRequestMessage.TakesPartial"/>.
+/// </remarks>
+public sealed record FileDoneMessage(Guid TransferId, IReadOnlyList<string>? Skipped = null) : IMessage
 {
+    /// <summary>More names than this aren't listed.</summary>
+    public const int MaxSkipped = 100;
+
     public MessageType Type => MessageType.FileDone;
 
-    public void WriteBody(PacketWriter w) => w.Guid(TransferId);
+    public void WriteBody(PacketWriter w)
+    {
+        w.Guid(TransferId);
+        if (Skipped is { Count: > 0 } skipped)
+        {
+            var count = Math.Min(skipped.Count, MaxSkipped);
+            w.I32(count);
+            for (var i = 0; i < count; i++)
+            {
+                w.String(skipped[i]);
+            }
+        }
+    }
 
-    public static FileDoneMessage Read(PacketReader r) => new(r.Guid());
+    public static FileDoneMessage Read(PacketReader r)
+    {
+        var transfer = r.Guid();
+        if (r.Remaining < 4)
+        {
+            return new FileDoneMessage(transfer);
+        }
+
+        var count = r.I32();
+        if (count is < 0 or > MaxSkipped)
+        {
+            throw new InvalidDataException("Invalid list of skipped files.");
+        }
+
+        var skipped = new string[count];
+        for (var i = 0; i < count; i++)
+        {
+            skipped[i] = r.RequiredString();
+        }
+
+        return new FileDoneMessage(transfer, skipped);
+    }
 }
 
 public sealed record FileErrorMessage(Guid TransferId, string Error) : IMessage
@@ -347,7 +441,12 @@ public sealed record FileCancelMessage(Guid TransferId) : IMessage
     public static FileCancelMessage Read(PacketReader r) => new(r.Guid());
 }
 
-public sealed record LayoutUpdateMessage(LayoutState Layout) : IMessage
+/// <summary>Where each PC sits.</summary>
+/// <remarks>
+/// <see cref="Names"/> were added in 0.10.0, at the end: a layout can have PCs in it that the receiving PC was never
+/// paired with, and this is how it learns what they're called.
+/// </remarks>
+public sealed record LayoutUpdateMessage(LayoutState Layout, IReadOnlyDictionary<Guid, string>? Names = null) : IMessage
 {
     public MessageType Type => MessageType.LayoutUpdate;
 
@@ -357,6 +456,16 @@ public sealed record LayoutUpdateMessage(LayoutState Layout) : IMessage
         foreach (var id in Layout.Cells)
         {
             w.Guid(id);
+        }
+
+        if (Names is { Count: > 0 } names)
+        {
+            var sent = names.Where(n => Layout.Cells.Contains(n.Key)).ToList();
+            w.I32(sent.Count);
+            foreach (var (id, name) in sent)
+            {
+                w.Guid(id).String(name);
+            }
         }
     }
 
@@ -380,12 +489,50 @@ public sealed record LayoutUpdateMessage(LayoutState Layout) : IMessage
             state.Cells.Add(r.Guid());
         }
 
-        return new LayoutUpdateMessage(state);
+        if (r.Remaining < 4)
+        {
+            return new LayoutUpdateMessage(state);
+        }
+
+        var names = new Dictionary<Guid, string>();
+        var named = r.I32();
+        if (named < 0 || named > MachineLayout.MaxRows * MachineLayout.MaxColumns)
+        {
+            throw new InvalidDataException("Invalid layout.");
+        }
+
+        for (var i = 0; i < named; i++)
+        {
+            names[r.Guid()] = r.RequiredString();
+        }
+
+        return new LayoutUpdateMessage(state, names);
+    }
+}
+
+/// <summary>The user locked the sending PC: the receiving one locks too, if "Lock all PCs together" is on there.</summary>
+public sealed record LockMessage : IMessage
+{
+    public static readonly LockMessage Instance = new();
+
+    /// <summary>The first version that knows this message.</summary>
+    public static readonly Version Since = new(0, 10, 0);
+
+    public MessageType Type => MessageType.Lock;
+
+    public void WriteBody(PacketWriter w)
+    {
     }
 }
 
 public static class MessageCodec
 {
+    /// <summary>
+    /// Whether this version knows the message. One it doesn't know, from a newer version, is skipped: only that feature
+    /// is missing then, instead of the whole connection.
+    /// </summary>
+    public static bool IsKnown(ReadOnlyMemory<byte> payload) => payload.Length > 0 && Enum.IsDefined((MessageType)payload.Span[0]);
+
     public static byte[] Encode(IMessage message)
     {
         var w = new PacketWriter();
@@ -421,6 +568,7 @@ public static class MessageCodec
             MessageType.FileError => FileErrorMessage.Read(r),
             MessageType.FileCancel => FileCancelMessage.Read(r),
             MessageType.LayoutUpdate => LayoutUpdateMessage.Read(r),
+            MessageType.Lock => LockMessage.Instance,
             _ => throw new InvalidDataException($"Unknown message type {(byte)type}."),
         };
     }

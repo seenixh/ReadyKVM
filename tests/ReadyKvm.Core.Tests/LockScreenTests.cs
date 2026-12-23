@@ -110,6 +110,31 @@ public class LockScreenTests
     }
 
     [Fact]
+    public async Task A_helper_that_stops_reading_is_given_up_on()
+    {
+        // Regression: a stuck helper held up every key and mouse move for as long as it was stuck.
+        var pipe = UniquePipe();
+        using var server = new NamedPipeServerStream(pipe, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        using var client = new LockScreenInputClient(pipe, _ => true);
+        Assert.False(client.TrySend(LockScreenProtocol.MoveTo(1, 1)));
+        await server.WaitForConnectionAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        server.WriteByte(LockScreenProtocol.Accepted);
+        await WaitUntil(() => client.IsConnected);
+
+        var clock = Stopwatch.StartNew();
+        var accepted = 0;
+        while (client.TrySend(LockScreenProtocol.MoveTo(2, 2)))
+        {
+            Assert.True(++accepted < 100_000);
+        }
+
+        Assert.InRange(clock.ElapsedMilliseconds, LockScreenInputClient.WriteTimeoutMs - 200, LockScreenInputClient.WriteTimeoutMs + 2_000);
+        clock.Restart();
+        Assert.False(client.TrySend(LockScreenProtocol.MoveTo(3, 3))); // the ordinary way now, at once
+        Assert.True(clock.ElapsedMilliseconds < 100, $"took {clock.ElapsedMilliseconds} ms");
+    }
+
+    [Fact]
     public async Task Input_is_never_sent_to_a_pipe_not_owned_by_system()
     {
         // A pipe owned by this user stands in for another program posing as the helper. The owner is set

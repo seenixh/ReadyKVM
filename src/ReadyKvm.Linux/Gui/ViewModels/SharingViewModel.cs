@@ -14,6 +14,7 @@ internal sealed class SharingViewModel : ViewModel
         _main = main;
         ChangeFolderCommand = main.Act(ChangeFolderAsync, () => HasStatus);
         OpenFolderCommand = main.Act(OpenFolder, () => HasStatus);
+        CancelTransferCommand = main.Act(() => main.SendAsync(new ControlRequest(ControlCommand.CancelTransfer)));
         DefaultFolderCommand = main.Act(() => main.ChangeOptionsAsync(o => o with { ReceivedFilesFolder = null }), () => HasStatus);
     }
 
@@ -50,6 +51,23 @@ internal sealed class SharingViewModel : ViewModel
         get => _shown?.ShareFiles ?? false;
         set => Change(o => o with { ShareFiles = value });
     }
+
+    /// <summary>What password managers mark as private stays on this PC.</summary>
+    public bool KeepPrivateCopies
+    {
+        get => _shown?.KeepPrivateCopies ?? false;
+        set => Change(o => o with { KeepPrivateCopies = value });
+    }
+
+    // ---- copied files on their way here
+
+    public bool Copying => _status?.Transfer is not null;
+
+    public string CopyingText => _status?.Transfer?.Text ?? string.Empty;
+
+    public double CopyingProgress => _status?.Transfer?.Progress ?? 0;
+
+    public Command CancelTransferCommand { get; }
 
     public decimal? MaxClipboardFilesMb
     {
@@ -101,6 +119,12 @@ internal sealed class SharingViewModel : ViewModel
             ChangeFolderCommand.Refresh();
             OpenFolderCommand.Refresh();
             DefaultFolderCommand.Refresh();
+        }
+        else if (before?.Transfer != status?.Transfer)
+        {
+            Raise(nameof(Copying));
+            Raise(nameof(CopyingText));
+            Raise(nameof(CopyingProgress));
         }
     }
 

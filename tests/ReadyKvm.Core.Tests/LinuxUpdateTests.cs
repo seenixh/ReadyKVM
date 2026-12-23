@@ -67,6 +67,80 @@ public sealed class LinuxUpdateTests : IDisposable
         Assert.Equal("ReadyKVM-Setup-0.6.0.exe", windows?.InstallerName);
     }
 
+    /// <summary>GitHub, answering with these bytes for a download.</summary>
+    private sealed class FakeGitHub(byte[] download) : HttpMessageHandler
+    {
+        public int Downloads { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Downloads++;
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent(download) });
+        }
+    }
+
+    private static UpdateInfo Update(string? sha256, long size) => new(new Version(0, 10, 1), "v0.10.1", AppLinks.ReleasesUrl,
+        $"{AppLinks.DownloadPrefix}v0.10.1/ReadyKVM-0.10.1-linux-x64.tar.gz", "ReadyKVM-0.10.1-linux-x64.tar.gz", sha256) { InstallerSize = size };
+
+    [Fact]
+    public async Task A_download_is_checked_and_used_again()
+    {
+        var bytes = Encoding.UTF8.GetBytes("the package");
+        var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+        var github = new FakeGitHub(bytes);
+        var checker = new UpdateChecker(new HttpClient(github), new Version(0, 9, 0), UpdatePackages.LinuxX64);
+
+        var path = await checker.DownloadInstallerAsync(Update(sha, bytes.Length), _dir, null, CancellationToken.None);
+        Assert.Equal(bytes, await File.ReadAllBytesAsync(path));
+        Assert.Equal(path, await checker.DownloadInstallerAsync(Update(sha, bytes.Length), _dir, null, CancellationToken.None));
+        Assert.Equal(1, github.Downloads);
+
+        // Something else with that name isn't used.
+        await File.WriteAllTextAsync(path, "not the package");
+        await checker.DownloadInstallerAsync(Update(sha, bytes.Length), _dir, null, CancellationToken.None);
+        Assert.Equal(2, github.Downloads);
+        Assert.Equal(bytes, await File.ReadAllBytesAsync(path));
+    }
+
+    [Theory]
+    [InlineData(true, false, 11)] // another checksum
+    [InlineData(false, true, 11)] // no checksum
+    [InlineData(false, false, 10)] // longer than GitHub says
+    [InlineData(false, false, 12)] // cut short
+    public async Task A_download_that_cant_be_checked_or_is_wrong_is_refused(bool wrongSum, bool noSum, long size)
+    {
+        var bytes = Encoding.UTF8.GetBytes("the package");
+        var sha = noSum ? null : wrongSum ? new string('A', 64) : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+        var checker = new UpdateChecker(new HttpClient(new FakeGitHub(bytes)), new Version(0, 9, 0), UpdatePackages.LinuxX64);
+        await Assert.ThrowsAsync<InvalidDataException>(() => checker.DownloadInstallerAsync(Update(sha, size), _dir, null, CancellationToken.None));
+        Assert.Empty(Directory.GetFiles(_dir));
+    }
+
+    [Fact]
+    public void Version_0_10_is_newer_than_0_9()
+    {
+        Assert.NotNull(UpdateChecker.Evaluate(Release("v0.10.0"), new Version(0, 9, 0), UpdatePackages.LinuxX64));
+        Assert.Null(UpdateChecker.Evaluate(Release("v0.9.9"), new Version(0, 10, 0), UpdatePackages.LinuxX64));
+    }
+
+    [Fact]
+    public void What_is_known_about_updates_is_kept_and_an_outcome_is_said_once()
+    {
+        Assert.Null(UpdateMemory.TakeOutcome(_dir, "0.10.0"));
+        UpdateMemory.Change(_dir, m => m with { SkipVersion = "0.10.1", Installing = "0.10.2" });
+        Assert.Equal("0.10.1", UpdateMemory.Load(_dir).SkipVersion);
+
+        Assert.Equal((true, "Updated to version 0.10.2."), UpdateMemory.TakeOutcome(_dir, "0.10.2"));
+        Assert.Null(UpdateMemory.TakeOutcome(_dir, "0.10.2"));
+        Assert.Equal("0.10.1", UpdateMemory.Load(_dir).SkipVersion);
+
+        UpdateMemory.Change(_dir, m => m with { Installing = "0.10.3" });
+        Assert.False(UpdateMemory.TakeOutcome(_dir, "0.10.2")!.Value.Installed);
+
+        File.WriteAllText(Path.Combine(_dir, UpdateMemory.FileName), "{ damaged");
+        Assert.Null(UpdateMemory.Load(_dir).SkipVersion);
+    }
+
     // ---- unpacking ---------------------------------------------------------------------------------------------
 
     private string Package(params (string Name, TarEntryType Type, string? Text)[] entries)

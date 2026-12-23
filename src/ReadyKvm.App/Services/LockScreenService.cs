@@ -15,6 +15,8 @@ internal sealed class LockScreenService : ServiceBase
 {
     private readonly Dictionary<int, int> _helpers = new(); // session id -> helper process id
     private readonly object _gate = new();
+    private readonly Dictionary<int, (int Count, DateTime Since)> _restarts = new(); // session id -> recent restarts
+    private Timer? _watch;
 
     public LockScreenService()
     {
@@ -28,7 +30,8 @@ internal sealed class LockScreenService : ServiceBase
     {
         var logFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Ready KVM", "logs");
         Log.Initialize(logFolder, "service.log");
-        Log.Info("Service started");
+        LogReport.MaskOldLogs(logFolder, Log.FilePath);
+        Log.Info($"Service started: Ready KVM {typeof(LockScreenService).Assembly.GetName().Version?.ToString(3)} on {ReadyKvm.Windows.WindowsInfo.Text}");
 
         // Someone may already be signed in (for example the service was just installed, updated or restarted).
         var console = WTSGetActiveConsoleSessionId();
@@ -36,6 +39,9 @@ internal sealed class LockScreenService : ServiceBase
         {
             StartHelper((int)console);
         }
+
+        // A helper that stops on its own is started again, without waiting for the PC to be locked or unlocked.
+        _watch = new Timer(_ => RestartStopped(), null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15));
     }
 
     protected override void OnSessionChange(SessionChangeDescription change)
@@ -55,8 +61,45 @@ internal sealed class LockScreenService : ServiceBase
         }
     }
 
+    /// <summary>Starts helpers again that stopped by themselves: up to 5 times in 10 minutes for a session.</summary>
+    private void RestartStopped()
+    {
+        lock (_gate)
+        {
+            foreach (var (session, pid) in _helpers.ToList())
+            {
+                if (IsRunning(pid))
+                {
+                    continue;
+                }
+
+                if (!SessionInfo.IsSignedIn(session))
+                {
+                    _helpers.Remove(session); // it ended with the session
+                    continue;
+                }
+
+                var recent = _restarts.GetValueOrDefault(session);
+                if (DateTime.UtcNow - recent.Since > TimeSpan.FromMinutes(10))
+                {
+                    recent = (0, DateTime.UtcNow);
+                }
+
+                if (recent.Count >= 5)
+                {
+                    continue;
+                }
+
+                _restarts[session] = (recent.Count + 1, recent.Since);
+                Log.Warn($"Session {session}: the input helper stopped by itself; starting it again{(recent.Count == 4 ? " (the last time for now)" : string.Empty)}");
+                StartHelper(session);
+            }
+        }
+    }
+
     protected override void OnStop()
     {
+        _watch?.Dispose();
         lock (_gate)
         {
             foreach (var session in _helpers.Keys.ToList())

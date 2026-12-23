@@ -89,6 +89,26 @@ public sealed class Peer
 
     internal int Failures { get; set; }
 
+    /// <summary>How many times in a row it turned this PC down (another key, blocked, not on a trusted network).</summary>
+    internal int Refusals { get; set; }
+
+    /// <summary>It announced itself on the network since this PC started, so <see cref="AdvertisesTrusted"/> is up to date.</summary>
+    internal bool Announced { get; set; }
+
+    /// <summary>The version it runs, once connected (for features older versions don't have).</summary>
+    public Version? AppVersion { get; internal set; }
+
+    /// <summary>It said it was going to sleep, and hasn't been heard from since.</summary>
+    public bool Asleep { get; internal set; }
+
+    /// <summary>The hardware addresses a wake-up call can be sent to.</summary>
+    public IReadOnlyList<byte[]> WakeAddresses { get; internal set; } = [];
+
+    internal long WakingUntilTicks { get; set; }
+
+    /// <summary>A wake-up call was sent a moment ago, and it hasn't connected yet.</summary>
+    public bool IsWaking => !IsConnected && Environment.TickCount64 < WakingUntilTicks;
+
     public bool IsConnected => Connection is { IsClosed: false };
 
     /// <summary>Connected, not paused, and its screen layout is known, so the pointer can move onto it.</summary>

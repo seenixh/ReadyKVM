@@ -35,9 +35,9 @@ Drag the PCs into the places they sit on your desk.
 | Area | What it does |
 | --- | --- |
 | Layout | Grid of up to 4 × 3 PCs. You drag tiles to arrange them, wrap-around is optional, and each PC can have any number of monitors. |
-| Switching | Pointer crosses at screen edges, with an optional guard at the corners. Keys and buttons are always released on the PC that received the press, so nothing gets stuck. |
+| Switching | Pointer crosses at screen edges. *Resistance at the screen edge* keeps it from switching when you only brush past an edge: *Light* (the default) lets any real push through right away, *Firm* takes a harder push, *Off* switches at a touch, and a push that goes on always gets through. An optional guard holds it at the corners, whose size you choose. Keys and buttons are always released on the PC that received the press, so nothing gets stuck. |
 | Shortcuts | `Ctrl+Alt+Home` brings the pointer back. `Ctrl+Alt+F1…F4` jumps to PC 1–4. `Ctrl+Alt+P` pauses or resumes sharing. |
-| Clipboard | Text, RTF and HTML are pushed to every PC immediately. Images (up to 24 MB) go only when no text was copied with them. Copied **files and folders** are pulled when the pointer arrives on a PC, then pasted from File Explorer. |
+| Clipboard | Text, RTF and HTML are pushed to every PC immediately. Images (up to 24 MB) go only when no text was copied with them. Copied **files and folders** are pulled when the pointer arrives on a PC, then pasted from File Explorer; a small window shows how far a longer copy is, with *Cancel*. What a password manager marks as private stays on the PC where it was copied (*Keep copied passwords on this PC*). |
 | Drag & drop | Drag files from Explorer or the desktop across the edge and drop them anywhere on the other PC. If you let go before the copy finishes, the files go to `Downloads\Ready KVM`. |
 | Trusted network | When it's on, PCs on a trusted network that also have it on find each other without a key. Only networks Windows treats as **Private** can be trusted. Ready KVM identifies networks by their Windows network profile. |
 | Approval | A new PC arriving over the trusted network must be approved on each PC once. Both PCs show the same 6-digit code. Approved PCs are listed under *Network & security* and can be removed. |
@@ -47,7 +47,10 @@ Drag the PCs into the places they sit on your desk.
 | Auto-disable | Each rule triggers *while running* or *while focused*. While paused, Ready KVM removes its input hooks on that PC, which helps with anti-cheat, and the other PCs skip it. |
 | Updates | About once a day (a minute after it starts, then every 20 hours; *Check for updates automatically* turns that off), and from *Check for updates* on *Settings → Updates and source code*, Ready KVM asks GitHub for the latest release. Nothing about you or your PCs is sent. A new version shows there with its notes and *Download and install*, *Release page* and *Skip this version*; the notification area mentions it once. Updates install **only when you click** *Download and install*, because Setup needs administrator rights, and **never in the middle of using your PCs**: not while another PC is using this one, while your keyboard and mouse are on another PC, or while files are being copied. The installer is downloaded from this repository's releases and checked (its size, the SHA-256 published next to it and the one GitHub reports, that it's Ready KVM's installer, and that it's newer). Windows asks for administrator approval, then Ready KVM closes, Setup installs with only its progress showing (keeping the choices made at the last install), and Ready KVM opens again on the Updates card and says once whether the update went in, and why not if it didn't. |
 | Lock screen and admin windows | When a PC is locked, your other PCs can still move to it and type on its lock screen, for example to enter your PIN. They can also use its UAC prompts (*Do you want to allow this app to make changes to your device?*) and windows running as administrator, such as an admin terminal. This needs the small *Ready KVM input helper* service, which the installer adds. *Settings* turns it off and on. |
-| Settings | Its cards (*General*, *Pointer and keyboard*, *Updates and source code*, *About this PC*) scroll beside a list of them that follows the scrolling and goes to the one clicked. *Find a setting* above the list (`Ctrl+F`) finds a setting by the words on it, in its description or its shortcuts, and lights it up when you go to it. In a narrow window the list makes way for the cards. |
+| Sleeping PCs | A PC that goes to sleep says so, shows as *Asleep* on the others and connects again when it wakes. Wake it by pushing the pointer towards it, with its `Ctrl+Alt+F1…F4` shortcut, or with *Wake* on *Devices*, then use its lock screen as usual. Its network adapter must allow Wake-on-LAN (see [Waking a sleeping PC](#waking-a-sleeping-pc)). |
+| Lock together | Lock the PC you're sitting at (`Windows key + L`) and your other PCs lock too; *Lock all PCs* in the notification-area menu does the same. It doesn't happen when a PC locks itself after a while, goes to sleep, or is locked from another PC. *Lock all PCs together* in *Settings* turns it off. |
+| Problems and logs | Ready KVM keeps a log of errors, crashes, connections and updates. *Save logs…* puts everything a report needs into one text file and says where it is; *Report a problem…* opens a new GitHub issue. Personal details are masked before anything is written: user names and home folders, the names of PCs, networks and files, email, IP and hardware addresses, and IDs. |
+| Settings | Its cards (*General*, *Pointer and keyboard*, *Sleeping and locking*, *Updates and source code*, *Problems and logs*, *About this PC*) scroll beside a list of them that follows the scrolling and goes to the one clicked. *Find a setting* above the list (`Ctrl+F`) finds a setting by the words on it, in its description or its shortcuts, and lights it up when you go to it. In a narrow window the list makes way for the cards. |
 | Other | Notification-area icon, start with Windows, notifications, light/dark theme, and blocking specific PCs. |
 
 ## Linux
@@ -124,15 +127,21 @@ place on the keyboard, so the receiving PC's layout decides what they type.
 settings, much like the Windows app: *Devices* (the layout, this PC's name, address and screen, and the
 other PCs, with pairing), *Clipboard & files* (what's shared, size limits, where received files go),
 *Security* (the key, paired and blocked PCs) and *Settings* (starting at login, notifications, this PC's
-mouse and keyboard, updates, the screen layout and recent activity). It follows the desktop's light or dark mode. The window is only a view: Ready KVM keeps running in
-the background while it's closed, and it talks to the background service over a socket in
-`~/.config/readykvm` that only your user can open.
+mouse and keyboard, sleeping and locking, updates, the screen layout, and problems and logs). It follows the
+desktop's light or dark mode. The window is only a view: Ready KVM keeps running in the background while it's
+closed, and it talks to the background service over a socket in `~/.config/readykvm` that only your user can open.
 
-**Updates.** Ready KVM checks GitHub twice a day (you can turn that off) and shows a notification when a new
-version is out. Install it from *Settings* in the window, or with `readykvm update`. The updater downloads the
-Linux package from this repository's releases, checks it against the SHA-256 checksum GitHub publishes, and
-runs its `install.sh --update`, which replaces the program and restarts the service without asking for a
-password. Settings and paired PCs are kept.
+**Sleeping and locking.** A Linux PC tells the others when it goes to sleep (through systemd-logind), and can wake
+them and be woken like a Windows PC. On GNOME, wake a PC with *Wake* or its shortcut. When you lock one of your
+Windows PCs yourself, the Linux PC's screen locks too, if its desktop has a lock screen; locking the Linux PC
+doesn't lock the others.
+
+**Updates.** As on Windows, Ready KVM checks GitHub about once a day (you can turn that off), mentions a new
+version once, and installs it only when you say so: *Download and install* under *Settings*, or
+`readykvm update`. In the middle of using your PCs it asks you to wait; click again (or use
+`readykvm update --now`) to install anyway. The updater downloads the Linux package from this repository's
+releases, checks its size and the SHA-256 checksum GitHub publishes, and runs its `install.sh --update`, which
+replaces the program and restarts the service without asking for a password. Settings and paired PCs are kept.
 
 | Command | Purpose |
 | --- | --- |
@@ -141,7 +150,8 @@ password. Settings and paired PCs are kept.
 | `readykvm key [KEY \| new]` | Show the security key, use another PC's key, or make a new one. |
 | `readykvm name [NAME \| --reset]` | Show or change the name other PCs see. |
 | `readykvm screen [SIZE \| auto]` | Set the screen layout if the pointer lands in the wrong place, e.g. `readykvm screen 2560x1440+0+0 1920x1080+2560+0`. |
-| `readykvm update [--check]` | Install the latest version (or just check for one). |
+| `readykvm update [--check \| --now]` | Install the latest version (or just check for one, or don't wait for a quiet moment). |
+| `readykvm logs [FILE]` | Save the logs and what a report needs into one file, with personal details masked. |
 | `readykvm` | Run in the terminal instead (stop the service first: `systemctl --user stop readykvm`). |
 
 Settings and logs are in `~/.config/readykvm`. Only your user can open that folder, which is what protects
@@ -184,6 +194,8 @@ dotnet build ReadyKvm.slnx
 dotnet test ReadyKvm.slnx
 .\src\ReadyKvm.App\bin\Debug\net10.0-windows\ReadyKVM.exe
 ```
+
+GitHub builds everything and runs the tests on every push (`.github/workflows/tests.yml`).
 
 ### Installer
 
@@ -268,6 +280,18 @@ or, in the copy Setup opens again, `READYKVM_TEST_AFTER` takes a step after the 
      with, so PCs whose keys differ can all be paired.
 3. On *Devices*, drag the tiles so they match where the PCs sit on your desk.
 
+### Waking a sleeping PC
+
+Ready KVM wakes a PC with Wake-on-LAN, which that PC's network adapter has to allow:
+
+- in its BIOS or UEFI settings, turn on *Wake on LAN* (some call it *Power on by PCI-E*);
+- in Windows, open *Device Manager → Network adapters →* your adapter: on *Power Management*, allow the device to
+  wake the computer, and on *Advanced*, turn on *Wake on Magic Packet* if it's listed.
+
+It works for most PCs on a network cable and few on Wi-Fi. Both PCs need Ready KVM 0.10.0, must have been connected
+once, and must be on the same local network. Pushing the pointer wakes a PC that said it was going to sleep, when no
+other PC lies beyond it; *Wake* and the shortcut also try a PC that is just offline.
+
 ### Command-line options
 
 | Option | Purpose |
@@ -302,6 +326,7 @@ src/ReadyKvm.Core      everything shared by Windows and Linux (plain .NET, no OS
   Clipboard/            clipboard sync logic
   AutoDisable/          process watcher for the auto-disable list
   Trust/                trusted-network rules
+  Diagnostics/          the log, the masking of personal details, and the saved report
   ReadyKvmHost.cs          wires everything together
 src/ReadyKvm.Windows   Windows platform: low-level hooks (WH_MOUSE_LL / WH_KEYBOARD_LL), SendInput,
                        monitors, DPAPI, network profiles (Network List Manager), input helper, and the
@@ -314,7 +339,7 @@ src/ReadyKvm.Linux     the readykvm command: uinput virtual devices, key mapping
 linux/                 Linux installer, systemd user service, app menu entry and package script
 docs/images/           the screenshots in this README (the Linux one is drawn by the tests, with
                        READYKVM_SCREENSHOTS set: devices-readme.png)
-tests/ReadyKvm.Core.Tests  281 unit and loopback integration tests (the Linux window's pages are drawn off-screen,
+tests/ReadyKvm.Core.Tests  365 unit and loopback integration tests (the Linux window's pages are drawn off-screen,
                        the Wayland edge capture runs against a pretend Wayland desktop, and the GNOME capture
                        against a pretend input capture portal and EI server)
 ```
@@ -373,10 +398,9 @@ administrator rights to change, such as Program Files, since the service runs th
 
 ## Known limitations
 
-- **Tested on one PC only.** The unit and loopback tests cover the protocol, encryption, pairing,
-  file transfer, layout and geometry, and the UI was checked by running it. Switching between real
-  PCs, the drag & drop handoff and clipboard sync between machines still need testing on two or
-  more PCs.
+- **Tested on a few PCs.** Ready KVM has been used between two Windows PCs, a Steam Deck and an Ubuntu virtual
+  machine. The unit and loopback tests cover the protocol, encryption, pairing, file transfer, layout and
+  geometry. Waking PCs and locking them together (new in 0.10.0) still need testing on real PCs.
 - **The Linux version is new.** It has connected, paired and shared text, pictures and files both ways on
   SteamOS and an Ubuntu virtual machine, but is otherwise lightly tested. Controlling other PCs from Linux
   (0.7.0) has been tested against a pretend Wayland desktop and with simulated X11 input only so far, and
@@ -394,6 +418,7 @@ administrator rights to change, such as Program Files, since the service runs th
 - Discovery uses IPv4 broadcast on the local subnet. For other subnets or VPNs, connect by name or IP
   on the *Devices* page.
 - Not compatible with Mouse Without Borders. Ready KVM uses its own protocol and ports.
-- All PCs need the same Ready KVM version. 0.2 changed the connection protocol, so 0.1.x PCs can't connect to it.
+- Keep all PCs on the same version. 0.10.0 still connects to 0.9.0, but sleeping, waking and locking together need
+  0.10.0 on both PCs.
 - The installer isn't code-signed, so Windows SmartScreen may warn the first time you run it.
   Choose *More info → Run anyway*.

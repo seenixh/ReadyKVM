@@ -462,6 +462,7 @@ internal sealed class PeerItem : ViewModel
         AddToLayoutCommand = main.Act(() => main.SendAsync(new ControlRequest(ControlCommand.Place) { Peer = Id }));
         UnblockCommand = main.Act(() => main.SendAsync(new ControlRequest(ControlCommand.Unblock) { Peer = Id }));
         DisconnectCommand = main.Act(() => main.SendAsync(new ControlRequest(ControlCommand.Disconnect) { Peer = Id }));
+        WakeCommand = main.Act(() => main.SendAsync(new ControlRequest(ControlCommand.Wake) { Peer = Id }));
         ReconnectCommand = main.Act(() => main.SendAsync(new ControlRequest(ControlCommand.Reconnect) { Peer = Id }));
     }
 
@@ -484,6 +485,9 @@ internal sealed class PeerItem : ViewModel
 
     /// <summary>This PC blocked it: Unblock lets it connect and pair again.</summary>
     public bool Blocked => _peer?.Blocked == true;
+
+    /// <summary>It isn't connected, and said earlier how it can be woken (it may also just be off or away).</summary>
+    public bool CanWake => _peer?.CanWake == true;
 
     /// <summary>Disconnected on purpose (on either PC): Reconnect connects them again.</summary>
     public bool Disconnected => _peer?.Disconnected == true;
@@ -570,6 +574,8 @@ internal sealed class PeerItem : ViewModel
     public Command DisconnectCommand { get; }
 
     public Command ReconnectCommand { get; }
+
+    public Command WakeCommand { get; }
 
     internal void Update(PeerStatus peer)
     {

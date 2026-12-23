@@ -28,6 +28,9 @@ public sealed class ReadyKvmHost : IAsyncDisposable
     private bool _manuallyPaused;
     private string? _pausedByApp;
 
+    /// <summary>Until then, this PC being locked is another PC's doing (<see cref="LockMessage"/>): that one isn't passed on.</summary>
+    private long _lockedByOtherUntilTicks;
+
     public ReadyKvmHost(string dataDirectory, IPlatform platform)
     {
         DataDirectory = dataDirectory;
@@ -94,10 +97,13 @@ public sealed class ReadyKvmHost : IAsyncDisposable
             Settings.Update(configure);
         }
 
+        if (Path.GetDirectoryName(Log.FilePath) is { } logs)
+        {
+            _ = Task.Run(() => LogReport.MaskOldLogs(logs, Log.FilePath));
+        }
+
         var settings = Settings.Current;
         Identity = new LocalIdentity(settings.MachineId, settings.MachineName, settings.IdentityKey);
-        Log.Info($"Starting Ready KVM on {Identity.MachineName} ({Identity.MachineId})");
-
         _layout = MachineLayout.FromState(settings.Layout);
         if (_layout.AddToFirstFree(LocalId))
         {
@@ -107,8 +113,12 @@ public sealed class ReadyKvmHost : IAsyncDisposable
         Trust = new TrustedNetworkMonitor(Settings, Platform.GetConnectedNetworks);
         Peers = new PeerManager(Settings, Identity, () => Trust.IsTrustedActive, () => Engine.BuildLocalInfo());
         Files = new FileTransferService(Peers);
-        Engine = new KvmEngine(LocalId, Peers, Files, ui, () => Volatile.Read(ref _layout), () => Settings.Current, StagingDirectory, Platform);
-        Clipboard = new ClipboardCoordinator(clipboard, Peers, Files, Settings, () => Engine.IsCursorHere, StagingDirectory);
+        Engine = new KvmEngine(LocalId, Peers, Files, ui, () => Volatile.Read(ref _layout), () => Settings.Current, StagingDirectory, Platform)
+        {
+            LayoutName = NameOf,
+        };
+        Clipboard = new ClipboardCoordinator(clipboard, Peers, Files, Settings, () => Engine.IsCursorHere, StagingDirectory,
+            (title, message) => ui.Notify(title, message));
         Watcher = new AppWatcher(() => Settings.Current, Platform.GetForegroundExeName);
 
         Peers.MessageReceived += OnPeerMessage;
@@ -168,7 +178,7 @@ public sealed class ReadyKvmHost : IAsyncDisposable
         }
 
         Settings.Update(s => s.Layout = updated.ToState());
-        Peers.Broadcast(new LayoutUpdateMessage(updated.ToState()));
+        Peers.Broadcast(LayoutMessage(updated));
         LayoutChanged?.Invoke();
     }
 
@@ -230,6 +240,150 @@ public sealed class ReadyKvmHost : IAsyncDisposable
         }
     }
 
+    /// <summary>What a PC is called, also one in the layout that this PC was never connected to. Null if nobody said.</summary>
+    public string? NameOf(Guid id)
+    {
+        var settings = Settings.Current;
+        return id == LocalId ? settings.MachineName
+            : Peers.Get(id)?.Name
+            ?? settings.KnownPeers.FirstOrDefault(k => k.Id == id)?.Name
+            ?? settings.LayoutNames.GetValueOrDefault(id);
+    }
+
+    /// <summary>
+    /// This PC was locked. With "Lock all PCs together" on, the others lock too, if it was the user who locked it: not
+    /// when it locked itself after a while without use, because another PC may be in use then.
+    /// </summary>
+    public void OnLocked(bool byUser)
+    {
+        if (byUser && Settings.Current.LockTogether && Environment.TickCount64 >= Interlocked.Read(ref _lockedByOtherUntilTicks))
+        {
+            LockOthers();
+        }
+    }
+
+    /// <summary>Locks this PC and every connected one (the notification area's menu).</summary>
+    public void LockAll()
+    {
+        Interlocked.Exchange(ref _lockedByOtherUntilTicks, Environment.TickCount64 + 10_000);
+        LockOthers();
+        LockThisPc();
+    }
+
+    private void LockOthers()
+    {
+        var others = Peers.Peers.Where(p => p.IsConnected && p.AppVersion >= LockMessage.Since).ToList();
+        foreach (var peer in others)
+        {
+            Peers.Send(peer.Id, LockMessage.Instance);
+        }
+
+        if (others.Count > 0)
+        {
+            Log.Info($"Locking the other PCs too: {string.Join(", ", others.Select(p => p.Name))}");
+        }
+    }
+
+    private void OnLockMessage(Peer from)
+    {
+        if (Settings.Current.LockTogether)
+        {
+            Log.Info($"{from.Name} was locked: locking this PC too");
+            Interlocked.Exchange(ref _lockedByOtherUntilTicks, Environment.TickCount64 + 10_000);
+            LockThisPc();
+        }
+    }
+
+    private void LockThisPc()
+    {
+        try
+        {
+            if (!Platform.LockScreen())
+            {
+                Log.Info("This PC can't be locked from here");
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Locking this PC failed", ex);
+        }
+    }
+
+    /// <summary>How this copy is set up, for a report about a problem (it's masked when it's written).</summary>
+    public IReadOnlyList<string> DescribeForReport()
+    {
+        var s = Settings.Current;
+        var layout = Layout;
+        var lines = new List<string>
+        {
+            $"Screens: {string.Join(", ", Engine.LocalMonitors)}",
+            $"Sharing: {(Status == SharingStatus.Active ? "on" : Status == SharingStatus.PausedByApp ? $"paused, because {_pausedByApp} runs" : "paused")}; "
+                + $"pointer {(Engine.IsCursorHere ? "here" : "on another PC")}{(Engine.ControlledBy != Guid.Empty ? ", controlled from another PC" : string.Empty)}",
+            $"Layout: {layout.Rows} x {layout.Columns}, {layout.Machines.Count()} PCs{(layout.WrapAround ? ", wraps around" : string.Empty)}",
+            $"Pointer: resistance {s.EdgeResistance.ToString().ToLowerInvariant()}, corners {(s.BlockCornerSwitching ? $"hold it ({s.CornerPixels} px)" : "don't hold it")}, "
+                + $"shortcuts {OnOff(s.HotkeysEnabled)}, wake sleeping PCs {OnOff(s.WakeSleepingPcs)}, lock together {OnOff(s.LockTogether)}",
+            $"Clipboard: {OnOff(s.ShareClipboard)} (text {OnOff(s.ShareClipboardText)}, images {OnOff(s.ShareClipboardImages)}, files {OnOff(s.ShareClipboardFiles)} "
+                + $"up to {s.MaxClipboardFilesMb} MB, private copies {(s.KeepPrivateCopies ? "stay here" : "are shared")}); dragging files {OnOff(s.DragDropEnabled)} up to {s.MaxDragDropMb} MB",
+            $"Trusted network pairing: {(s.TrustedNetworkEnabled ? Trust.IsTrustedActive ? "on and active" : "on, not active here" : "off")}; "
+                + $"pause for apps: {OnOff(s.AutoDisableEnabled)} ({s.DisableRules.Count(r => r.Enabled)} apps)",
+            $"Listening on port {Peers.ListenPort}{(Peers.StartupError is null ? string.Empty : " (FAILED: " + Peers.StartupError + ")")}, discovery on {s.DiscoveryPort}; "
+                + $"updates: {(s.CheckForUpdates ? "checked automatically" : "checked by hand")}",
+        };
+        foreach (var peer in Peers.Peers)
+        {
+            lines.Add($"PC {peer.Name}: {(peer.IsConnected ? $"connected with {peer.ConnectedVia}, version {peer.AppVersion}" : peer.State.ToString())}"
+                + $"{(peer.Suspended ? ", paused" : string.Empty)}{(peer.Asleep ? ", asleep" : string.Empty)}{(peer.StatusMessage is { } said ? $" ({said})" : string.Empty)}, "
+                + $"{peer.Monitors.Count} screens, {(peer.WakeAddresses.Count > 0 ? "can be woken" : "can't be woken")}, {(layout.Contains(peer.Id) ? "in" : "not in")} the layout");
+        }
+
+        return lines;
+
+        static string OnOff(bool on) => on ? "on" : "off";
+    }
+
+    private LayoutUpdateMessage LayoutMessage(MachineLayout layout)
+    {
+        var names = new Dictionary<Guid, string>();
+        foreach (var id in layout.Machines)
+        {
+            if (NameOf(id) is { Length: > 0 } name)
+            {
+                names[id] = name;
+            }
+        }
+
+        return new LayoutUpdateMessage(layout.ToState(), names);
+    }
+
+    /// <summary>Keeps the names of PCs in the layout that this PC doesn't know itself.</summary>
+    private void RememberNames(IReadOnlyDictionary<Guid, string>? names)
+    {
+        var settings = Settings.Current;
+        var news = names?
+            .Where(n => n.Key != LocalId && n.Value.Length is > 0 and <= 64 && settings.KnownPeers.All(k => k.Id != n.Key)
+                && settings.LayoutNames.GetValueOrDefault(n.Key) != n.Value)
+            .ToList();
+        if (news is not { Count: > 0 })
+        {
+            return;
+        }
+
+        Settings.Update(s =>
+        {
+            foreach (var (id, name) in news)
+            {
+                s.LayoutNames[id] = name;
+            }
+
+            // Only the PCs that are, or just were, in the layout: it has at most twelve places.
+            foreach (var id in s.LayoutNames.Keys.Where(k => news.All(n => n.Key != k) && !s.Layout.Cells.Contains(k)).ToList())
+            {
+                s.LayoutNames.Remove(id);
+            }
+        });
+        LayoutChanged?.Invoke();
+    }
+
     private void ApplySuspension()
     {
         var reason = _manuallyPaused ? "Paused" : _pausedByApp is not null ? $"{_pausedByApp} is running" : null;
@@ -245,7 +399,7 @@ public sealed class ReadyKvmHost : IAsyncDisposable
             snapshot = _layout;
         }
 
-        Peers.Send(peer.Id, new LayoutUpdateMessage(snapshot.ToState()));
+        Peers.Send(peer.Id, LayoutMessage(snapshot));
         if (!snapshot.Contains(peer.Id))
         {
             UpdateLayout(l => l.AddToFirstFree(peer.Id));
@@ -260,7 +414,11 @@ public sealed class ReadyKvmHost : IAsyncDisposable
                 Engine.OnPeerInfoChanged(peer);
                 break;
             case LayoutUpdateMessage update:
+                RememberNames(update.Names);
                 AdoptLayout(update.Layout);
+                break;
+            case LockMessage:
+                OnLockMessage(peer);
                 break;
             case ClipboardDataMessage or ClipboardFilesMessage:
                 Clipboard.HandleMessage(peer, message);
@@ -299,7 +457,7 @@ public sealed class ReadyKvmHost : IAsyncDisposable
         Settings.Update(s => s.Layout = adopted.ToState());
         if (modified)
         {
-            Peers.Broadcast(new LayoutUpdateMessage(adopted.ToState()));
+            Peers.Broadcast(LayoutMessage(adopted));
         }
 
         LayoutChanged?.Invoke();

@@ -1,0 +1,33 @@
+<overlays:OverlayWindow x:Class="ReadyKvm.App.Overlays.TransferWindow"
+                        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                        xmlns:overlays="clr-namespace:ReadyKvm.App.Overlays"
+                        Title="Ready KVM copy"
+                        SizeToContent="WidthAndHeight">
+    <Border Margin="14" Width="460" CornerRadius="10" Padding="14,12"
+            Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="18" ShadowDepth="3" Opacity="0.28" />
+        </Border.Effect>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Border Width="38" Height="38" CornerRadius="8" Background="{StaticResource BrandGradient}" VerticalAlignment="Center">
+                <TextBlock Text="&#xE8C8;" Style="{StaticResource Glyph}" Foreground="White" FontSize="18" />
+            </Border>
+            <StackPanel Grid.Column="1" Margin="12,0" VerticalAlignment="Center">
+                <TextBlock x:Name="TitleText" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                <TextBlock x:Name="DetailText" FontSize="12" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                <ProgressBar x:Name="Progress" Height="4" Margin="0,8,0,0" Minimum="0" Maximum="1"
+                             AutomationProperties.Name="Copy progress" />
+            </StackPanel>
+            <Button x:Name="CancelButton" Grid.Column="2" Content="Cancel" VerticalAlignment="Center" Focusable="False" Click="Cancel_Click" />
+        </Grid>
+    </Border>
+</overlays:OverlayWindow>

@@ -31,7 +31,7 @@ internal sealed class ConsoleBridge(Func<bool> notificationsOn) : IUiBridge
 
     public void Notify(string title, string message, string? openPath = null)
     {
-        Log.Info($"{title}: {message}");
+        Log.Info($"Notification: {title}"); // (the message may name files)
         if (_notifySend is null || !notificationsOn())
         {
             return;

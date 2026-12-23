@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using ReadyKvm.Core.Settings;
 
 namespace ReadyKvm.Linux.Control;
 
@@ -74,6 +75,18 @@ internal enum ControlCommand
 
     /// <summary>Peer: reconnect to a PC that was disconnected (on either PC).</summary>
     Reconnect,
+
+    /// <summary>Peer: wake a PC that's asleep (Wake-on-LAN).</summary>
+    Wake,
+
+    /// <summary>Lock this PC and the connected ones.</summary>
+    LockAll,
+
+    /// <summary>Stop fetching copied files.</summary>
+    CancelTransfer,
+
+    /// <summary>How the service is set up, for a report about a problem (<see cref="ControlResponse.Report"/>).</summary>
+    Report,
 }
 
 internal sealed record ControlRequest(ControlCommand Command)
@@ -95,7 +108,11 @@ internal sealed record ControlRequest(ControlCommand Command)
 }
 
 /// <summary>The answer: the status after the request was carried out, or why it couldn't be.</summary>
-internal sealed record ControlResponse(ServiceStatus? Status, string? Error = null);
+internal sealed record ControlResponse(ServiceStatus? Status, string? Error = null)
+{
+    /// <summary>The answer to <see cref="ControlCommand.Report"/>, with personal details masked.</summary>
+    public IReadOnlyList<string>? Report { get; init; }
+}
 
 /// <summary>The settings the window changes as a whole.</summary>
 internal sealed record ServiceOptions(
@@ -111,7 +128,12 @@ internal sealed record ServiceOptions(
     bool CheckForUpdates,
     bool ControlOtherPcs = true,
     bool BlockCorners = true,
-    bool Hotkeys = true);
+    bool Hotkeys = true,
+    bool KeepPrivateCopies = true,
+    int CornerPixels = AppSettings.DefaultCornerPixels,
+    EdgeResistance EdgeResistance = EdgeResistance.Light,
+    bool WakeSleepingPcs = true,
+    bool LockTogether = true);
 
 /// <summary>Everything the window shows about the running service.</summary>
 internal sealed record ServiceStatus
@@ -161,8 +183,14 @@ internal sealed record ServiceStatus
 
     public required ServiceOptions Options { get; init; }
 
-    /// <summary>A newer version the service found on GitHub (it checks twice a day when allowed).</summary>
+    /// <summary>A newer version the service found on GitHub (it checks about once a day when allowed), unless it's skipped.</summary>
     public string? UpdateAvailable { get; init; }
+
+    /// <summary>Why this isn't the moment to install an update, if it isn't: installing one restarts the service.</summary>
+    public string? UpdateWaits { get; init; }
+
+    /// <summary>Copied files on their way to this PC's clipboard, if any.</summary>
+    public TransferStatus? Transfer { get; init; }
 
     /// <summary>How this PC's mouse and keyboard are read ("Wayland", "X11"), or null if they can't be.</summary>
     public string? ControlMethod { get; init; }
@@ -194,7 +222,13 @@ internal sealed record PeerStatus(Guid Id, string Name, string? Address, bool Co
 
     /// <summary>Disconnected on purpose (on either PC): it stays disconnected until one of them reconnects.</summary>
     public bool Disconnected { get; init; }
+
+    /// <summary>It isn't connected, and it said earlier how it can be woken.</summary>
+    public bool CanWake { get; init; }
 }
+
+/// <summary>"3 items from Desk PC, 42% of 1.2 GB", and how far it is, from 0 to 1.</summary>
+internal sealed record TransferStatus(string Text, double Progress);
 
 /// <summary>Where the PCs sit, as a grid shared by every PC.</summary>
 internal sealed record LayoutStatus(int Rows, int Columns, bool WrapAround, IReadOnlyList<LayoutCell> Cells);

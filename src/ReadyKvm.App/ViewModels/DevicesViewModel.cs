@@ -253,7 +253,7 @@ public sealed class DevicesViewModel : ObservableObject
         }
 
         var peer = _host.Peers.Get(id);
-        var name = peer?.Name ?? _host.Settings.Current.KnownPeers.FirstOrDefault(k => k.Id == id)?.Name ?? "Unknown PC";
+        var name = _host.NameOf(id) ?? "Unknown PC";
         string kind, text;
         if (peer is { IsConnected: true, Suspended: true })
         {
@@ -272,6 +272,8 @@ public sealed class DevicesViewModel : ObservableObject
             {
                 PeerState.KeyMismatch => "Key doesn't match",
                 PeerState.Disconnected => "Disconnected",
+                _ when peer is { IsWaking: true } => "Waking it up…",
+                _ when peer is { Asleep: true } => "Asleep",
                 _ => "Offline",
             };
         }
@@ -340,6 +342,7 @@ public sealed class PeerItemViewModel : ObservableObject
         AddToLayoutCommand = new RelayCommand(() => _host.UpdateLayout(l => l.AddToFirstFree(Id)));
         DisconnectCommand = new RelayCommand(() => _host.Peers.Disconnect(Id));
         ReconnectCommand = new RelayCommand(() => _host.Peers.Reconnect(Id));
+        WakeCommand = new RelayCommand(() => _host.Peers.Wake(Id), () => CanWake);
         ForgetCommand = new RelayCommand(() => _host.ForgetPeer(Id));
         ApproveCommand = new RelayCommand(() => Task.Run(() => _host.Peers.Approve(Id)), () => CanApprove);
         DeclineCommand = new RelayCommand(() => Task.Run(() => _host.Peers.Decline(Id, block: false)), () => CanApprove);
@@ -386,6 +389,9 @@ public sealed class PeerItemViewModel : ObservableObject
     /// <summary>Connected now: Disconnect keeps it disconnected until one of the two PCs reconnects.</summary>
     public bool CanDisconnect { get; private set; }
 
+    /// <summary>It isn't connected, and said earlier how it can be woken (it may also just be off or away).</summary>
+    public bool CanWake { get; private set; }
+
     /// <summary>Disconnected on purpose (here or on the other PC): Reconnect connects them again.</summary>
     public bool IsDisconnected { get; private set; }
 
@@ -425,6 +431,8 @@ public sealed class PeerItemViewModel : ObservableObject
 
     public ICommand ReconnectCommand { get; }
 
+    public ICommand WakeCommand { get; }
+
     public ICommand ForgetCommand { get; }
 
     public ICommand ApproveCommand { get; }
@@ -457,6 +465,8 @@ public sealed class PeerItemViewModel : ObservableObject
             (PeerState.Disconnected, _, _) => ("available", "Disconnected until you reconnect"),
             (_, true, true) => ("paused", $"Paused · {peer.SuspendReason ?? "sharing off"}"),
             (_, true, false) => ("online", peer.ConnectedVia == AuthMode.TrustedNetwork ? "Connected · trusted network" : "Connected · security key"),
+            _ when peer.IsWaking => ("available", "Waking it up…"),
+            _ when peer is { IsConnected: false, Asleep: true } => ("available", "Asleep"),
             (PeerState.AwaitingYourApproval, _, _) => ("attention", $"Wants to connect · code {peer.VerificationCode}"),
             (PeerState.AwaitingTheirApproval, _, _) => ("available", $"Waiting for approval on {peer.Name} · code {peer.VerificationCode}"),
             (PeerState.Declined, _, _) => ("error", $"{peer.Name} didn't approve this PC"),
@@ -470,9 +480,11 @@ public sealed class PeerItemViewModel : ObservableObject
             _ => ("available", "Not paired yet"),
         };
 
+        CanWake = !blocked && !peer.IsWaking && _host.Peers.CanWake(peer.Id)
+            && peer.State is PeerState.Unreachable or PeerState.Available or PeerState.Connecting;
         CanApprove = !peer.IsConnected && !blocked && peer.State == PeerState.AwaitingYourApproval;
         CanAskAgain = !peer.IsConnected && !blocked && peer.State is PeerState.Declined or PeerState.NotApproved;
-        CanPair = !peer.IsConnected && !blocked
+        CanPair = !peer.IsConnected && !blocked && !peer.IsWaking && !peer.Asleep
             && peer.State is not (PeerState.AwaitingYourApproval or PeerState.AwaitingTheirApproval
                 or PeerState.Connecting or PeerState.IdentityMismatch or PeerState.Declined or PeerState.NotApproved
                 or PeerState.Disconnected);

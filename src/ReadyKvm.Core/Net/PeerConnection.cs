@@ -9,7 +9,8 @@ namespace ReadyKvm.Core.Net;
 
 /// <summary>
 /// One authenticated connection to another PC. Input and control messages go through a high-priority
-/// queue so a large file transfer never delays mouse movement.
+/// queue so a large file transfer never delays mouse movement. When the network can't keep up, only the newest of
+/// several pointer positions waiting in a row is sent, so the pointer doesn't trail behind the mouse.
 /// </summary>
 public sealed class PeerConnection : IAsyncDisposable
 {
@@ -18,7 +19,7 @@ public sealed class PeerConnection : IAsyncDisposable
 
     private readonly TcpClient _client;
     private readonly SecureChannel _channel;
-    private readonly ConcurrentQueue<byte[]> _high = new();
+    private readonly Queue<Frame> _high = new();
     private readonly ConcurrentQueue<byte[]> _bulk = new();
     private readonly SemaphoreSlim _pending = new(0);
     private readonly SemaphoreSlim _bulkSlots = new(48);
@@ -26,6 +27,9 @@ public sealed class PeerConnection : IAsyncDisposable
     private long _lastReceivedTicks = Environment.TickCount64;
     private int _closed;
     private int _started;
+
+    /// <summary>The last queued message, if it's a pointer position that hasn't been sent yet. Guarded by <see cref="_high"/>.</summary>
+    private Frame? _waitingMove;
 
     public PeerConnection(TcpClient client, SecureChannel channel)
     {
@@ -82,7 +86,29 @@ public sealed class PeerConnection : IAsyncDisposable
             return false;
         }
 
-        _high.Enqueue(MessageCodec.Encode(message));
+        var data = MessageCodec.Encode(message);
+        lock (_high)
+        {
+            if (message is MouseMoveMessage)
+            {
+                if (_waitingMove is { } waiting)
+                {
+                    // Nothing was queued after it, so putting the new position in its place changes no order: a click
+                    // or key in between always keeps the position it happened at.
+                    waiting.Data = data;
+                    return true;
+                }
+
+                _waitingMove = new Frame(data);
+                _high.Enqueue(_waitingMove);
+            }
+            else
+            {
+                _waitingMove = null;
+                _high.Enqueue(new Frame(data));
+            }
+        }
+
         _pending.Release();
         return true;
     }
@@ -158,6 +184,12 @@ public sealed class PeerConnection : IAsyncDisposable
                 }
 
                 Interlocked.Exchange(ref _lastReceivedTicks, Environment.TickCount64);
+                if (!MessageCodec.IsKnown(payload))
+                {
+                    Log.InfoRepeating($"unknown message {RemoteId}", $"{RemoteName} sent something this version doesn't know (it may run a newer version)", TimeSpan.FromHours(12));
+                    continue;
+                }
+
                 var message = MessageCodec.Decode(payload);
                 if (message is HeartbeatMessage)
                 {
@@ -192,14 +224,14 @@ public sealed class PeerConnection : IAsyncDisposable
             while (!_cts.IsCancellationRequested)
             {
                 await _pending.WaitAsync(_cts.Token).ConfigureAwait(false);
-                if (_high.TryDequeue(out var frame))
+                if (TakeHigh() is { } frame)
                 {
                     await _channel.SendAsync(frame, _cts.Token).ConfigureAwait(false);
                 }
-                else if (_bulk.TryDequeue(out frame))
+                else if (_bulk.TryDequeue(out var bulk))
                 {
                     _bulkSlots.Release();
-                    await _channel.SendAsync(frame, _cts.Token).ConfigureAwait(false);
+                    await _channel.SendAsync(bulk, _cts.Token).ConfigureAwait(false);
                 }
             }
         }
@@ -209,6 +241,24 @@ public sealed class PeerConnection : IAsyncDisposable
         catch (Exception ex)
         {
             Close(ex.Message);
+        }
+    }
+
+    private byte[]? TakeHigh()
+    {
+        lock (_high)
+        {
+            if (!_high.TryDequeue(out var frame))
+            {
+                return null;
+            }
+
+            if (ReferenceEquals(frame, _waitingMove))
+            {
+                _waitingMove = null;
+            }
+
+            return frame.Data;
         }
     }
 
@@ -232,5 +282,10 @@ public sealed class PeerConnection : IAsyncDisposable
         catch (OperationCanceledException)
         {
         }
+    }
+
+    private sealed class Frame(byte[] data)
+    {
+        public byte[] Data { get; set; } = data;
     }
 }

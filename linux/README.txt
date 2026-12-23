@@ -32,6 +32,7 @@ Commands
   readykvm name            show or change the name other PCs see
   readykvm screen          fix the screen size if the pointer lands in the wrong place
   readykvm update          install the latest version (the window's Settings page does this too)
+  readykvm logs            save the logs in one file to send with a problem (personal details are masked)
   systemctl --user restart readykvm     restart the background service
   journalctl --user -u readykvm         the service's messages
 
