@@ -64,13 +64,18 @@ public sealed class LinuxGuiTests
     {
         public ServiceStatus? Status { get; set; } = SampleStatus();
 
+        /// <summary>What was asked for, without the window's own look at the status every few seconds.</summary>
         public List<ControlRequest> Requests { get; } = [];
 
         public Func<ControlRequest, string?>? Refuse { get; set; }
 
         public Task<ControlResponse?> SendAsync(ControlRequest request)
         {
-            Requests.Add(request);
+            if (request.Command != ControlCommand.Status)
+            {
+                Requests.Add(request);
+            }
+
             if (Status is null)
             {
                 return Task.FromResult<ControlResponse?>(null);

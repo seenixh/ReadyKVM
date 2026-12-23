@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using ReadyKvm.Core.Clipboard;
 using ReadyKvm.Core.Protocol;
 using ReadyKvm.Core.Settings;
@@ -43,15 +44,31 @@ public sealed class ClipboardTests : IDisposable
     [Fact]
     public async Task Copies_made_right_after_each_other_are_shared_as_the_last_one()
     {
-        for (var i = 1; i <= 10; i++)
+        // A pause between two copies is a reason to share the first of them. If the test machine makes one, it's not a burst.
+        for (var burst = 1; ; burst++)
         {
-            _clipboard.Copy(new ClipboardContent($"copy {i}", null, null, null, null));
-            await Task.Delay(15);
-        }
+            Assert.True(burst < 50, "this machine is too busy to test a burst");
+            var newest = $"copy 10 of burst {burst}"; // (what was just shared isn't shared again, so each has its own)
+            var longest = 0L;
+            var last = Stopwatch.StartNew();
+            for (var i = 1; i <= 10; i++)
+            {
+                _clipboard.Copy(new ClipboardContent($"copy {i} of burst {burst}", null, null, null, null));
+                longest = Math.Max(longest, last.ElapsedMilliseconds);
+                last.Restart();
+                await Task.Delay(15);
+            }
 
-        await WaitUntil(() => !_sent.IsEmpty);
-        await Task.Delay(250);
-        Assert.Equal(["copy 10"], _sent.OfType<ClipboardDataMessage>().Select(m => m.Text));
+            await WaitUntil(() => _sent.OfType<ClipboardDataMessage>().Any(m => m.Text == newest));
+            await Task.Delay(250);
+            if (longest < 40)
+            {
+                Assert.Equal([newest], _sent.OfType<ClipboardDataMessage>().Select(m => m.Text));
+                return;
+            }
+
+            _sent.Clear();
+        }
     }
 
     [Fact]

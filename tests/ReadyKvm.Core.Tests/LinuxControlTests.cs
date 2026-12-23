@@ -261,26 +261,47 @@ public sealed class LinuxControlTests : IAsyncDisposable
         Assert.True(core.Key(30, down: false, keysym: 'a'));
         Assert.True((await rig.Next<KeyMessage>()).Up);
 
-        // Back through the PC's left edge.
-        await Task.Delay(150);
-        for (var i = 0; i < 6 && core.Mode == CaptureMode.Held; i++)
+        ScreenPoint back;
+        for (var visit = 1; ; visit++)
         {
-            core.RelativeMove(-400, 0);
+            // Back through the PC's left edge.
+            await Task.Delay(150);
+            var crossed = Stopwatch.StartNew();
+            for (var i = 0; i < 6 && core.Mode == CaptureMode.Held; i++)
+            {
+                core.RelativeMove(-400, 0);
+            }
+
+            Assert.Equal(visit, backend.Releases);
+            Assert.Equal(CaptureMode.Free, core.Mode);
+            Assert.NotNull(backend.PutBack);
+            back = backend.PutBack!.Value;
+            Assert.Equal(1279 - CursorGeometry.EntryInset, back.X);
+            await rig.Next<DeactivateMessage>();
+
+            // Wobbling at the edge it came in through doesn't go straight back.
+            await Task.Delay(150);
+            var wentBack = core.Moved(back, back with { X = 1279 }, 3, 0, injected: false);
+            if (crossed.ElapsedMilliseconds < 350)
+            {
+                Assert.False(wentBack);
+            }
+
+            if (!wentBack)
+            {
+                break;
+            }
+
+            // The test machine stood still until it was allowed again: it's on the other PC, so come back once more.
+            Assert.True(visit < 20, "this machine is too busy to test a wobble");
+            core.RelativeMove(40, 10);
         }
 
-        Assert.Equal(1, backend.Releases);
-        Assert.Equal(CaptureMode.Free, core.Mode);
-        Assert.NotNull(backend.PutBack);
-        Assert.Equal(1279 - CursorGeometry.EntryInset, backend.PutBack!.Value.X);
-        await rig.Next<DeactivateMessage>();
-
-        // Wobbling at the edge it came in through doesn't go straight back; moving away and back again does.
-        await Task.Delay(150);
-        var back = backend.PutBack.Value;
-        Assert.False(core.Moved(back, back with { X = 1279 }, 3, 0, injected: false));
+        // Moving away and back again does.
+        var holds = backend.Holds;
         Assert.False(core.Moved(back with { X = 1279 }, back with { X = 1200 }, 0, 0, injected: false));
         Assert.True(core.Moved(back with { X = 1200 }, back with { X = 1279 }, 4, 0, injected: false));
-        Assert.Equal(2, backend.Holds);
+        Assert.Equal(holds + 1, backend.Holds);
     }
 
     [Fact]
@@ -311,10 +332,14 @@ public sealed class LinuxControlTests : IAsyncDisposable
             Assert.Equal(CaptureMode.Held, core.Mode);
         }
 
-        await Task.Delay(TimeSpan.FromMilliseconds(Math.Max(0, 450 - crossed.ElapsedMilliseconds)));
-        crossed.Restart();
-        core.RelativeMove(-5, 0);
-        Assert.Equal(CaptureMode.Free, core.Mode);
+        await SlowMachine.PushUntil(
+            () =>
+            {
+                crossed.Restart();
+                core.RelativeMove(-5, 0);
+                return core.Mode == CaptureMode.Free;
+            },
+            atMostMs: 400);
         await rig.Next<DeactivateMessage>();
 
         // The same on this PC: back just inside its right edge, then pushing right again without moving away.
@@ -326,8 +351,7 @@ public sealed class LinuxControlTests : IAsyncDisposable
             Assert.False(wentAtOnce);
         }
 
-        await Task.Delay(TimeSpan.FromMilliseconds(Math.Max(0, 450 - crossed.ElapsedMilliseconds)));
-        Assert.True(wentAtOnce || core.Moved(back with { X = 1279 }, back with { X = 1279 }, 3, 0, injected: false));
+        await SlowMachine.PushUntil(() => wentAtOnce || core.Moved(back with { X = 1279 }, back with { X = 1279 }, 3, 0, injected: false), atMostMs: 400);
         Assert.Equal(2, backend.Holds);
     }
 

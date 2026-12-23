@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.Net;
 using ReadyKvm.Core.Engine;
 using ReadyKvm.Core.Geometry;
@@ -198,9 +197,14 @@ public sealed class PointerTests : IAsyncDisposable
 
         rig.Settings.Update(s => s.WakeSleepingPcs = true);
         await Task.Delay(600);
-        await Push(rig, 1000);
-        await WaitUntil(() => !calls.IsEmpty);
-        await Task.Delay(50);
+        await SlowMachine.PushUntil(
+            () =>
+            {
+                rig.Mouse.Move(10, 0);
+                return !calls.IsEmpty;
+            },
+            atMostMs: 700);
+        await Push(rig, 300);
         Assert.Equal(address, Assert.Single(Assert.Single(calls))); // once, however long the push
         Assert.True(peer.IsWaking);
         Assert.Single(rig.Ui.Notices, n => n.StartsWith("Waking PC", StringComparison.Ordinal));
@@ -219,43 +223,15 @@ public sealed class PointerTests : IAsyncDisposable
 
     // ---- the rig ---------------------------------------------------------------------------------------------
 
-    private static async Task Push(Rig rig, int ms)
-    {
-        var time = Stopwatch.StartNew();
-        while (time.ElapsedMilliseconds < ms)
-        {
-            rig.Mouse.Move(10, 0);
-            await Task.Delay(15);
-        }
-    }
+    private static Task Push(Rig rig, int ms) => SlowMachine.PushFor(() => rig.Mouse.Move(10, 0), ms);
 
-    private static async Task PushUntil(Rig rig, int dx, Guid target, int atMostMs)
-    {
-        // A busy test machine can stand still between two movements, for longer than the engine lets a push pause. A hand
-        // doesn't, so the push counts from the start again after that. What the engine does with a movement does count.
-        const int standstillMs = 50, marginMs = 200;
-        var all = Stopwatch.StartNew();
-        var push = Stopwatch.StartNew();
-        var sinceLast = Stopwatch.StartNew();
-        while (true)
+    private static Task PushUntil(Rig rig, int dx, Guid target, int atMostMs) => SlowMachine.PushUntil(
+        () =>
         {
-            if (sinceLast.ElapsedMilliseconds > standstillMs)
-            {
-                push.Restart();
-            }
-
             rig.Mouse.Move(dx, 0);
-            if (rig.Engine.ActiveMachine == target)
-            {
-                return;
-            }
-
-            Assert.True(push.ElapsedMilliseconds < atMostMs + marginMs, $"still held after a push of {push.ElapsedMilliseconds} ms");
-            Assert.True(all.ElapsedMilliseconds < 15_000, "still held after 15 s of pushing with pauses");
-            sinceLast.Restart();
-            await Task.Delay(8);
-        }
-    }
+            return rig.Engine.ActiveMachine == target;
+        },
+        atMostMs);
 
     private async Task<Rig> CreateRigAsync(Action<AppSettings> configure)
     {
