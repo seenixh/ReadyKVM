@@ -6,6 +6,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input.Platform;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using ReadyKvm.Core.Diagnostics;
 using ReadyKvm.Linux.Gui.ViewModels;
 
@@ -45,6 +46,11 @@ internal sealed class LinuxDesktop(string dataDir, Func<TopLevel?> window) : IDe
         });
         return folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
     }
+
+    public Task<bool> ConfirmAsync(string title, string text, string goAhead, string notNow) =>
+        Dispatcher.UIThread.InvokeAsync(() => window() is Window owner
+            ? new ConfirmWindow(title, text, goAhead, notNow).ShowDialog<bool>(owner)
+            : throw new InvalidOperationException("There's no window to ask in."));
 
     public async Task<string?> PickSaveFileAsync(string title, string name)
     {

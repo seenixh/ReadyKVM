@@ -8,6 +8,7 @@ using ReadyKvm.App.ViewModels;
 using ReadyKvm.Core;
 using ReadyKvm.Core.Clipboard;
 using ReadyKvm.Core.Diagnostics;
+using ReadyKvm.Core.Updates;
 using ReadyKvm.Windows;
 using ReadyKvm.Windows.Updates;
 using Microsoft.Win32;
@@ -267,6 +268,13 @@ public partial class App : Application
             var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
             timer.Tick += (_, _) => OnTransferChanged(new ClipboardTransfer("LIVING-ROOM-PC", "Holiday photos and 12 more", 1_840_000_000, copied = Math.Min(0.9, copied + 0.02), false));
             timer.Start();
+        }
+
+        if (e.Args.Contains("--preview-update"))
+        {
+            // Design check only: the warning before an update that interrupts PCs in use.
+            _ = Dispatcher.BeginInvoke(() => new KvmUpdatesHost(_host).Confirm(UpdateWarning.Write("LIVING-ROOM-PC", null, true, "about a minute")!),
+                System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         }
 
         if (e.Args.Contains("--test-cursor-hider"))

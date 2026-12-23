@@ -1,3 +1,8 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using ReadyKvm.Core.Updates;
 using ReadyKvm.Windows.Updates;
 
 namespace ReadyKvm.Core.Tests;
@@ -192,9 +197,108 @@ public sealed class WindowsUpdateTests : IDisposable
         Assert.False(model.HasUpdate);
         Assert.False(model.CanInstall);
         Assert.True(model.CanCheck);
-        Assert.Contains("never updates in the middle of using your PCs", model.ClickOnlyText);
+        Assert.Contains("asks first", model.ClickOnlyText);
         model.CheckForUpdates = false;
         Assert.False(host.CheckForUpdates);
+    }
+
+    [Fact]
+    public void The_warning_says_what_an_update_interrupts()
+    {
+        Assert.Null(UpdateWarning.Write(null, null, false, "about a minute"));
+
+        var used = UpdateWarning.Write("GAMING-PC", null, false, "about a minute")!;
+        Assert.StartsWith("GAMING-PC is using this PC right now.", used.Text);
+        Assert.Contains("loses its connection to your other PCs for about a minute", used.Text);
+        Assert.Contains("The pointer goes back to GAMING-PC", used.Text);
+        Assert.DoesNotContain("copied", used.Text);
+
+        var uses = UpdateWarning.Write(null, "MEDIA-PC", false, "a few seconds")!;
+        Assert.StartsWith("Your keyboard and mouse are on MEDIA-PC right now.", uses.Text);
+        Assert.Contains("for a few seconds", uses.Text);
+
+        var copying = UpdateWarning.Write(null, null, true, "about a minute")!;
+        var both = UpdateWarning.Write("GAMING-PC", null, true, "about a minute")!;
+        Assert.All([copying, both], w => Assert.Contains("Files are being copied", w.Text));
+        Assert.StartsWith("GAMING-PC is using this PC", both.Text);
+
+        // Who agreed is asked again only if a copy of files would be cut off too.
+        Assert.True(used.Covers(uses));
+        Assert.False(used.Covers(copying));
+        Assert.True(copying.Covers(both));
+        Assert.True(copying.Covers(used));
+    }
+
+    [Fact]
+    public async Task An_update_that_interrupts_PCs_in_use_is_downloaded_only_if_the_user_goes_ahead()
+    {
+        if (ProjectLinks.IsElevated)
+        {
+            return; // an elevated copy never takes test hooks, and this must not reach GitHub
+        }
+
+        // A made-up release on this PC. Its installer can't be downloaded, so nothing is ever installed.
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var url = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
+        var asked = new ConcurrentQueue<string>();
+        var serving = Task.Run(async () =>
+        {
+            while (true)
+            {
+                using var client = await listener.AcceptTcpClientAsync();
+                var stream = client.GetStream();
+                using var reader = new StreamReader(stream, leaveOpen: true);
+                var path = (await reader.ReadLineAsync())!.Split(' ')[1];
+                while (await reader.ReadLineAsync() is { Length: > 0 })
+                {
+                }
+
+                asked.Enqueue(path);
+                var body = path == "/latest"
+                    ? "{ \"tag_name\": \"v99.0.0\", \"assets\": [ { \"name\": \"ReadyKVM-Setup-99.0.0.exe\", \"size\": 5, \"digest\": \"sha256:" + Hash + "\", \"browser_download_url\": \"" + url + "/setup.exe\" } ] }"
+                    : string.Empty;
+                await stream.WriteAsync(Encoding.UTF8.GetBytes(
+                    $"HTTP/1.1 {(path == "/latest" ? "200 OK" : "404 Not Found")}\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}"));
+            }
+        });
+        var profile = Environment.GetEnvironmentVariable("READYKVM_PROFILE");
+        var feed = Environment.GetEnvironmentVariable("READYKVM_UPDATE_URL");
+        try
+        {
+            Environment.SetEnvironmentVariable("READYKVM_PROFILE", "UpdateTest");
+            Environment.SetEnvironmentVariable("READYKVM_UPDATE_URL", url + "/latest");
+            var host = new FakeHost(_work) { Warning = UpdateWarning.Write("GAMING-PC", null, false, "about a minute") };
+            var model = new UpdatesModel(new GitHubUpdates("ReadyKVM", "0.9.0", ProjectLinks.InstallerPrefix), host);
+            await model.CheckAsync(manual: true);
+            Assert.True(model.CanInstall);
+
+            // Not now: nothing is downloaded, and it can be clicked again.
+            await model.InstallOrCancelAsync();
+            Assert.Equal(1, host.Asked);
+            Assert.DoesNotContain("/setup.exe", asked);
+            Assert.Null(model.Problem);
+            Assert.True(model.CanInstall);
+
+            // Update now: it goes on (as far as this release lets it).
+            host.Answer = true;
+            await model.InstallOrCancelAsync();
+            Assert.Equal(2, host.Asked);
+            Assert.Contains("/setup.exe", asked);
+            Assert.StartsWith("The download didn't work", model.Problem);
+
+            // Nothing to interrupt: no question.
+            host.Warning = null;
+            await model.InstallOrCancelAsync();
+            Assert.Equal(2, host.Asked);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("READYKVM_PROFILE", profile);
+            Environment.SetEnvironmentVariable("READYKVM_UPDATE_URL", feed);
+            listener.Stop();
+            await Assert.ThrowsAnyAsync<Exception>(() => serving.WaitAsync(TimeSpan.FromSeconds(5)));
+        }
     }
 
     private sealed class FakeHost(string folder) : IUpdatesHost
@@ -202,7 +306,15 @@ public sealed class WindowsUpdateTests : IDisposable
         public string AppName => "Ready KVM";
         public string DataFolder => folder;
         public bool CheckForUpdates { get; set; } = true;
-        public string? BusyReason(bool downloaded) => null;
+        public UpdateWarning? Warning { get; set; }
+        public bool Answer { get; set; }
+        public int Asked { get; private set; }
+        public UpdateWarning? WouldInterrupt() => Warning;
+        public bool Confirm(UpdateWarning warning)
+        {
+            Asked++;
+            return Answer;
+        }
         public bool AsksForApproval => true;
         public string NoticeWhere => "Open Settings.";
         public string HowText => "How.";

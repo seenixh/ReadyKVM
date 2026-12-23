@@ -124,6 +124,9 @@ internal interface IDesktop
     /// <summary>Asks where to save a text file; null if canceled.</summary>
     Task<string?> PickSaveFileAsync(string title, string name);
 
+    /// <summary>Asks in a window of its own whether to go ahead.</summary>
+    Task<bool> ConfirmAsync(string title, string text, string goAhead, string notNow);
+
     /// <summary>Saves the logs to one file. <paramref name="service"/>: what the service says about itself, if it runs.</summary>
     Task SaveLogsAsync(string path, IReadOnlyList<string>? service);
 
@@ -163,12 +166,12 @@ internal interface IUpdates
     /// <summary>How the update went that this window was opened after: said once.</summary>
     (bool Installed, string Text)? TakeOutcome();
 
-    /// <param name="waits">Asked once the update is downloaded: why it can't be installed right now, or null.</param>
-    Task InstallAsync(UpdateInfo update, IProgress<UpdateProgress> status, Func<Task<string?>>? waits, CancellationToken ct);
+    /// <param name="goAhead">Asked once the update is downloaded: whether to install it now.</param>
+    Task InstallAsync(UpdateInfo update, IProgress<UpdateProgress> status, Func<Task<bool>>? goAhead, CancellationToken ct);
 }
 
 /// <summary>What the updater is doing. <paramref name="Fraction"/>: how far it is, from 0 to 1, if that's known.</summary>
 internal readonly record struct UpdateProgress(string Text, double? Fraction = null, bool CanCancel = false);
 
-/// <summary>The update is downloaded, but this isn't the moment to install it (the message says why).</summary>
-internal sealed class UpdateWaitsException(string reason) : Exception(reason);
+/// <summary>The update is downloaded, but the user doesn't want it installed right now.</summary>
+internal sealed class UpdateNotNowException() : Exception(UpdateWarning.Downloaded);

@@ -157,7 +157,7 @@
               <ProgressBar Minimum="0" Maximum="1" Value="{Binding Progress}" IsIndeterminate="{Binding ProgressUnknown}"
                            IsVisible="{Binding Installing}" Margin="0,12,0,0" />
               <WrapPanel Margin="0,12,0,0">
-                <Button Classes="accent" Content="{Binding InstallText}" Command="{Binding InstallCommand}"
+                <Button Classes="accent" Content="Download and install" Command="{Binding InstallCommand}"
                         IsVisible="{Binding !Installing}" Margin="0,0,8,6" />
                 <Button Content="Cancel" Command="{Binding CancelDownloadCommand}" IsVisible="{Binding CanCancelDownload}" Margin="0,0,8,6" />
                 <Button Content="Release page" Command="{Binding ReleaseNotesCommand}" Margin="0,0,8,6" />
@@ -180,7 +180,7 @@
             </Grid>
           </StackPanel>
           <TextBlock Classes="cardText" Margin="52,12,0,0"
-                     Text="Updates are installed only when you click Download and install. A check sends only a request to GitHub for the newest release, like opening the releases page in a browser. Nothing about you or your PCs." />
+                     Text="Updates are installed only when you click Download and install. If your PCs are using each other or copying files right then, Ready KVM says what that interrupts and asks first. A check sends only a request to GitHub for the newest release, like opening the releases page in a browser. Nothing about you or your PCs." />
           <StackPanel Orientation="Horizontal" Spacing="18" Margin="52,10,0,0">
             <Button Classes="link" Content="Source code" Command="{Binding OpenWebsiteCommand}" FontSize="12.5" />
             <Button Classes="link" Content="All releases" Command="{Binding OpenReleasesCommand}" FontSize="12.5" />

@@ -172,6 +172,17 @@ public sealed class LinuxGuiTests
 
         public void Open(string pathOrUrl) => Opened.Add(pathOrUrl);
 
+        /// <summary>What the user answers to a question; every question is kept.</summary>
+        public bool Answer { get; set; }
+
+        public List<string> Asked { get; } = [];
+
+        public Task<bool> ConfirmAsync(string title, string text, string goAhead, string notNow)
+        {
+            Asked.Add(text);
+            return Task.FromResult(Answer);
+        }
+
         public Task<string?> PickFolderAsync(string? current) => Task.FromResult<string?>("/home/deck/Received");
 
         public string? SaveTo { get; set; } = "/home/deck/Desktop/logs.txt";
@@ -209,6 +220,9 @@ public sealed class LinuxGuiTests
 
         public bool Installed { get; private set; }
 
+        /// <summary>What happens on the PC until the update is downloaded.</summary>
+        public Action? WhileDownloading { get; set; }
+
         /// <summary>Already up to date: the check finds nothing newer.</summary>
         public bool UpToDate { get; init; }
 
@@ -227,11 +241,12 @@ public sealed class LinuxGuiTests
             Notes = "## What's new\n- **Faster** clipboard on KDE\n- Fixes `readykvm status` on SteamOS",
         });
 
-        public async Task InstallAsync(UpdateInfo update, IProgress<UpdateProgress> status, Func<Task<string?>>? waits, CancellationToken ct)
+        public async Task InstallAsync(UpdateInfo update, IProgress<UpdateProgress> status, Func<Task<bool>>? goAhead, CancellationToken ct)
         {
-            if (waits is not null && await waits() is { } reason)
+            WhileDownloading?.Invoke();
+            if (goAhead is not null && !await goAhead())
             {
-                throw new UpdateWaitsException(reason);
+                throw new UpdateNotNowException();
             }
 
             Installed = true;
@@ -626,33 +641,109 @@ public sealed class LinuxGuiTests
     }
 
     [Fact]
-    public async Task An_update_in_the_middle_of_using_the_PC_is_asked_about_first()
+    public async Task An_update_in_the_middle_of_using_the_PC_warns_and_asks_first()
     {
-        var service = new FakeService { Status = SampleStatus(controlledBy: "GAMING-PC") with { UpdateWaits = "GAMING-PC is using this PC right now." } };
+        var inUse = new UpdateWarning("GAMING-PC is using this PC right now.");
+        var copying = new UpdateWarning("Files are being copied.", CutsOffCopy: true);
+        var service = new FakeService { Status = SampleStatus(controlledBy: "GAMING-PC") with { UpdateWarning = inUse } };
         var updates = new FakeUpdates();
-        var model = new MainViewModel(service, new FakeDesktop(), updates);
+        var desktop = new FakeDesktop();
+        var model = new MainViewModel(service, desktop, updates);
         await model.RefreshAsync();
         await Task.Delay(50);
 
+        // Not now: nothing happens, and the next click asks again.
         model.Settings.InstallCommand.Execute(null);
         await Task.Delay(50);
+        Assert.Equal([inUse.Text], desktop.Asked);
         Assert.False(updates.Installed);
-        Assert.StartsWith("GAMING-PC is using this PC right now.", model.Settings.UpdateProblem);
-        Assert.Equal("Install anyway", model.Settings.InstallText);
-
-        // The other PC left: nothing to ask any more.
-        service.Status = SampleStatus();
-        await model.RefreshAsync();
         Assert.False(model.Settings.HasUpdateProblem);
-        Assert.Equal("Download and install", model.Settings.InstallText);
+        Assert.True(model.Settings.InstallCommand.CanExecute(null));
 
-        // Asked, and wanted anyway.
-        service.Status = SampleStatus() with { UpdateWaits = "Files are being copied." };
+        // Update now, but a copy of files starts meanwhile: that's asked about too, and refused.
+        desktop.Answer = true;
+        updates.WhileDownloading = () =>
+        {
+            desktop.Answer = false;
+            service.Status = service.Status! with { UpdateWarning = copying };
+        };
         model.Settings.InstallCommand.Execute(null);
         await Task.Delay(50);
+        Assert.Equal([inUse.Text, inUse.Text, copying.Text], desktop.Asked);
         Assert.False(updates.Installed);
+        Assert.Equal(UpdateWarning.Downloaded, model.Settings.UpdateStatus);
+
+        // Update now: asked once, not again after the download.
+        desktop.Asked.Clear();
+        desktop.Answer = true;
+        updates.WhileDownloading = null;
         model.Settings.InstallCommand.Execute(null);
         await Task.Delay(50);
+        Assert.Single(desktop.Asked);
+        Assert.True(updates.Installed);
+    }
+
+    [Fact]
+    public async Task The_question_goes_ahead_only_with_its_own_button()
+    {
+        await Session.Value.Dispatch(() =>
+        {
+            var window = new MainWindow(new MainViewModel(new FakeService(), new FakeDesktop(), new FakeUpdates())) { Width = 1040, Height = 720 };
+            window.Show();
+            var warning = UpdateWarning.Write("GAMING-PC", null, true, "a few seconds")!;
+            foreach (var way in new[] { "click", "Enter", "Esc", "close" })
+            {
+                var question = new ConfirmWindow(UpdateWarning.Title, warning.Text, UpdateWarning.GoAhead, UpdateWarning.NotNow);
+                var answer = question.ShowDialog<bool>(window);
+                Dispatcher.UIThread.RunJobs();
+                SaveFrame(question.CaptureRenderedFrame()!, "question");
+                switch (way)
+                {
+                    case "click":
+                        var goAhead = question.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, UpdateWarning.GoAhead));
+                        var at = goAhead.TranslatePoint(new Point(goAhead.Bounds.Width / 2, goAhead.Bounds.Height / 2), question)!.Value;
+                        question.MouseDown(at, MouseButton.Left);
+                        question.MouseUp(at, MouseButton.Left);
+                        break;
+                    case "Enter":
+                        question.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+                        break;
+                    case "Esc":
+                        question.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+                        break;
+                    default:
+                        question.Close();
+                        break;
+                }
+
+                Dispatcher.UIThread.RunJobs();
+                Assert.True(answer.IsCompleted, way);
+                Assert.Equal(way == "click", answer.Result);
+            }
+
+            window.Close();
+        }, CancellationToken.None);
+    }
+
+    [Fact]
+    public void The_warning_reaches_the_window_and_the_command()
+    {
+        var status = SampleStatus() with { UpdateWarning = new UpdateWarning("Files are being copied.", CutsOffCopy: true) };
+        var json = System.Text.Json.JsonSerializer.Serialize(new ControlResponse(status), ControlProtocol.Json);
+        Assert.Equal(status.UpdateWarning, System.Text.Json.JsonSerializer.Deserialize<ControlResponse>(json, ControlProtocol.Json)!.Status!.UpdateWarning);
+    }
+
+    [Fact]
+    public async Task An_update_goes_in_without_a_question_while_the_PCs_are_not_in_use()
+    {
+        var updates = new FakeUpdates();
+        var desktop = new FakeDesktop();
+        var model = new MainViewModel(new FakeService(), desktop, updates);
+        await model.RefreshAsync();
+        await Task.Delay(50);
+        model.Settings.InstallCommand.Execute(null);
+        await Task.Delay(50);
+        Assert.Empty(desktop.Asked);
         Assert.True(updates.Installed);
     }
 

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using ReadyKvm.Core.Settings;
+using ReadyKvm.Core.Updates;
 
 namespace ReadyKvm.Linux.Control;
 
@@ -187,7 +188,7 @@ internal sealed record ServiceStatus
     public string? UpdateAvailable { get; init; }
 
     /// <summary>Why this isn't the moment to install an update, if it isn't: installing one restarts the service.</summary>
-    public string? UpdateWaits { get; init; }
+    public UpdateWarning? UpdateWarning { get; init; }
 
     /// <summary>Copied files on their way to this PC's clipboard, if any.</summary>
     public TransferStatus? Transfer { get; init; }

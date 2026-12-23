@@ -45,7 +45,7 @@ Drag the PCs into the places they sit on your desk.
 | Security key | The default pairing method. Each PC has a key, and *Pair* on *Devices* takes the other PC's key. This PC remembers that key for that PC only, so PCs with different keys can all be paired, and its own key doesn't change. When you type a key, its dashes show from the start and the capitals are put in for you. Keys are stored encrypted with Windows DPAPI. |
 | Disconnect | *Disconnect* on *Devices* (in a PC's ⋯ menu on Windows) keeps both PCs apart, even after a restart, until either one clicks *Reconnect*. They stay paired. |
 | Auto-disable | Each rule triggers *while running* or *while focused*. While paused, Ready KVM removes its input hooks on that PC, which helps with anti-cheat, and the other PCs skip it. |
-| Updates | About once a day (a minute after it starts, then every 20 hours; *Check for updates automatically* turns that off), and from *Check for updates* on *Settings → Updates and source code*, Ready KVM asks GitHub for the latest release. Nothing about you or your PCs is sent. A new version shows there with its notes and *Download and install*, *Release page* and *Skip this version*; the notification area mentions it once. Updates install **only when you click** *Download and install*, because Setup needs administrator rights, and **never in the middle of using your PCs**: not while another PC is using this one, while your keyboard and mouse are on another PC, or while files are being copied. The installer is downloaded from this repository's releases and checked (its size, the SHA-256 published next to it and the one GitHub reports, that it's Ready KVM's installer, and that it's newer). Windows asks for administrator approval, then Ready KVM closes, Setup installs with only its progress showing (keeping the choices made at the last install), and Ready KVM opens again on the Updates card and says once whether the update went in, and why not if it didn't. |
+| Updates | About once a day (a minute after it starts, then every 20 hours; *Check for updates automatically* turns that off), and from *Check for updates* on *Settings → Updates and source code*, Ready KVM asks GitHub for the latest release. Nothing about you or your PCs is sent. A new version shows there with its notes and *Download and install*, *Release page* and *Skip this version*; the notification area mentions it once. Updates install **only when you click** *Download and install*, because Setup needs administrator rights. While another PC is using this one, your keyboard and mouse are on another PC, or files are being copied, a window first **warns that the connection will be lost** for about a minute and asks whether to go ahead. The installer is downloaded from this repository's releases and checked (its size, the SHA-256 published next to it and the one GitHub reports, that it's Ready KVM's installer, and that it's newer). Windows asks for administrator approval, then Ready KVM closes, Setup installs with only its progress showing (keeping the choices made at the last install), and Ready KVM opens again on the Updates card and says once whether the update went in, and why not if it didn't. |
 | Lock screen and admin windows | When a PC is locked, your other PCs can still move to it and type on its lock screen, for example to enter your PIN. They can also use its UAC prompts (*Do you want to allow this app to make changes to your device?*) and windows running as administrator, such as an admin terminal. This needs the small *Ready KVM input helper* service, which the installer adds. *Settings* turns it off and on. |
 | Sleeping PCs | A PC that goes to sleep says so, shows as *Asleep* on the others and connects again when it wakes. Wake it by pushing the pointer towards it, with its `Ctrl+Alt+F1…F4` shortcut, or with *Wake* on *Devices*, then use its lock screen as usual. Its network adapter must allow Wake-on-LAN (see [Waking a sleeping PC](#waking-a-sleeping-pc)). |
 | Lock together | Lock the PC you're sitting at (`Windows key + L`) and your other PCs lock too; *Lock all PCs* in the notification-area menu does the same. It doesn't happen when a PC locks itself after a while, goes to sleep, or is locked from another PC. *Lock all PCs together* in *Settings* turns it off. |
@@ -138,8 +138,8 @@ doesn't lock the others.
 
 **Updates.** As on Windows, Ready KVM checks GitHub about once a day (you can turn that off), mentions a new
 version once, and installs it only when you say so: *Download and install* under *Settings*, or
-`readykvm update`. In the middle of using your PCs it asks you to wait; click again (or use
-`readykvm update --now`) to install anyway. The updater downloads the Linux package from this repository's
+`readykvm update`. In the middle of using your PCs it warns that the connection will be lost for a few seconds,
+and asks first (`readykvm update --now` doesn't ask). The updater downloads the Linux package from this repository's
 releases, checks its size and the SHA-256 checksum GitHub publishes, and runs its `install.sh --update`, which
 replaces the program and restarts the service without asking for a password. Settings and paired PCs are kept.
 
@@ -150,7 +150,7 @@ replaces the program and restarts the service without asking for a password. Set
 | `readykvm key [KEY \| new]` | Show the security key, use another PC's key, or make a new one. |
 | `readykvm name [NAME \| --reset]` | Show or change the name other PCs see. |
 | `readykvm screen [SIZE \| auto]` | Set the screen layout if the pointer lands in the wrong place, e.g. `readykvm screen 2560x1440+0+0 1920x1080+2560+0`. |
-| `readykvm update [--check \| --now]` | Install the latest version (or just check for one, or don't wait for a quiet moment). |
+| `readykvm update [--check \| --now]` | Install the latest version (or just check for one, or don't ask first while PCs are in use). |
 | `readykvm logs [FILE]` | Save the logs and what a report needs into one file, with personal details masked. |
 | `readykvm` | Run in the terminal instead (stop the service first: `systemctl --user stop readykvm`). |
 
@@ -339,7 +339,7 @@ src/ReadyKvm.Linux     the readykvm command: uinput virtual devices, key mapping
 linux/                 Linux installer, systemd user service, app menu entry and package script
 docs/images/           the screenshots in this README (the Linux one is drawn by the tests, with
                        READYKVM_SCREENSHOTS set: devices-readme.png)
-tests/ReadyKvm.Core.Tests  366 unit and loopback integration tests (the Linux window's pages are drawn off-screen,
+tests/ReadyKvm.Core.Tests  371 unit and loopback integration tests (the Linux window's pages are drawn off-screen,
                        the Wayland edge capture runs against a pretend Wayland desktop, and the GNOME capture
                        against a pretend input capture portal and EI server)
 ```

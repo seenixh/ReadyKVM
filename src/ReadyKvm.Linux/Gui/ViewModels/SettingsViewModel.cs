@@ -24,7 +24,6 @@ internal sealed class SettingsViewModel : ViewModel
     private bool _installing;
     private bool _installed;
     private bool _autoChecked;
-    private bool _anyway;
     private string? _updateProblem;
     private string? _outcome;
     private UpdateProgress _progress;
@@ -196,7 +195,7 @@ internal sealed class SettingsViewModel : ViewModel
 
     public bool HasUpdateStatus => _updateStatus is not null;
 
-    /// <summary>Something that went wrong, or why the update waits.</summary>
+    /// <summary>Something that went wrong.</summary>
     public string? UpdateProblem
     {
         get => _updateProblem;
@@ -237,8 +236,6 @@ internal sealed class SettingsViewModel : ViewModel
     public bool HasUpdate => _update is not null && !_installed;
 
     public string UpdateTitle => _update is null ? string.Empty : $"Version {FoundVersion} is available{(Skipped ? " (skipped)" : string.Empty)}";
-
-    public string InstallText => _anyway ? "Install anyway" : "Download and install";
 
     /// <summary>How far the download is, from 0 to 1.</summary>
     public double Progress => _progress.Fraction ?? 0;
@@ -381,14 +378,6 @@ internal sealed class SettingsViewModel : ViewModel
             AutoScreenCommand.Refresh();
         }
 
-        if (_anyway && !_installing && status?.UpdateWaits is null)
-        {
-            // The reason to wait is over.
-            _anyway = false;
-            UpdateProblem = null;
-            Raise(nameof(InstallText));
-        }
-
         // The service found an update: look at it here too, so it can be installed.
         if (status?.UpdateAvailable is not null && _update is null && !_autoChecked)
         {
@@ -529,17 +518,13 @@ internal sealed class SettingsViewModel : ViewModel
             return;
         }
 
-        // In the middle of using the PCs together, it says so first; a second click installs it anyway.
-        await _main.RefreshAsync();
-        if (!_anyway && _main.Status?.UpdateWaits is { } reason)
+        // While the PCs are using each other, it says what the update interrupts and asks first.
+        UpdateWarning? agreed = null;
+        if (!await GoAheadAsync())
         {
-            _anyway = true;
-            UpdateProblem = $"{reason} Click Install anyway, or install it later.";
-            Raise(nameof(InstallText));
             return;
         }
 
-        var anyway = _anyway;
         _installing = true;
         UpdateProblem = null;
         Raise(nameof(Installing));
@@ -556,7 +541,7 @@ internal sealed class SettingsViewModel : ViewModel
                     Show(p);
                 }
             });
-            await _main.Updates.InstallAsync(update, progress, anyway ? null : WaitsAsync, download.Token);
+            await _main.Updates.InstallAsync(update, progress, GoAheadAsync, download.Token);
             _installed = true;
             UpdateStatus = $"Ready KVM is updated to {FoundVersion}. Restarting this window…";
             Raise(nameof(Installed));
@@ -565,11 +550,9 @@ internal sealed class SettingsViewModel : ViewModel
             await Task.Delay(TimeSpan.FromSeconds(1.5));
             _main.Desktop.Restart();
         }
-        catch (UpdateWaitsException ex)
+        catch (UpdateNotNowException ex)
         {
-            _anyway = true;
-            UpdateStatus = null;
-            UpdateProblem = $"The update is downloaded and waits. {ex.Message} Click Install anyway, or install it later.";
+            UpdateStatus = ex.Message;
         }
         catch (OperationCanceledException) when (download.IsCancellationRequested)
         {
@@ -586,17 +569,27 @@ internal sealed class SettingsViewModel : ViewModel
             _installing = false;
             _download = null;
             Raise(nameof(Installing));
-            Raise(nameof(InstallText));
             Raise(nameof(CanCancelDownload));
             InstallCommand.Refresh();
             CheckCommand.Refresh();
             SkipCommand.Refresh();
         }
 
-        async Task<string?> WaitsAsync()
+        // Asked before the download, and again after it if there's more to interrupt by then.
+        async Task<bool> GoAheadAsync()
         {
-            var answer = await _main.AskStatusAsync();
-            return answer?.UpdateWaits;
+            if ((await _main.AskStatusAsync())?.UpdateWarning is not { } warning || agreed?.Covers(warning) == true)
+            {
+                return true;
+            }
+
+            if (!await _main.Desktop.ConfirmAsync(UpdateWarning.Title, warning.Text, UpdateWarning.GoAhead, UpdateWarning.NotNow))
+            {
+                return false;
+            }
+
+            agreed = warning;
+            return true;
         }
     }
 

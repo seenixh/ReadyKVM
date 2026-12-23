@@ -246,6 +246,12 @@ public sealed class KvmEngine : IDisposable
         _injector.ReleaseAll();
     }
 
+    /// <summary>
+    /// Lets go of every key and button other PCs hold down here. Once more after the connections are closed: Ready KVM may
+    /// close while another PC is using this one (for an update), and a key pressed at the last moment mustn't stay down.
+    /// </summary>
+    public void ReleaseInput() => _injector.ReleaseAll();
+
     public PeerInfoMessage BuildLocalInfo()
     {
         lock (_gate)

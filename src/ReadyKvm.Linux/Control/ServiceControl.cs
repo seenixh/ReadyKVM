@@ -5,6 +5,7 @@ using ReadyKvm.Core.Geometry;
 using ReadyKvm.Core.Layout;
 using ReadyKvm.Core.Net;
 using ReadyKvm.Core.Security;
+using ReadyKvm.Core.Updates;
 using ReadyKvm.Linux.Clipboard;
 using ReadyKvm.Linux.Display;
 
@@ -226,7 +227,7 @@ internal sealed class ServiceControl
                 s.ControlOtherPcs, s.BlockCornerSwitching, s.HotkeysEnabled, s.KeepPrivateCopies, s.CornerPixels, s.EdgeResistance,
                 s.WakeSleepingPcs, s.LockTogether),
             UpdateAvailable = updateAvailable(),
-            UpdateWaits = UpdateWaits(),
+            UpdateWarning = UpdateWarning.For(host, "a few seconds"),
             Transfer = Volatile.Read(ref _transfer) is { } t
                 ? new TransferStatus($"{t.What} from {t.SourceName}, {t.Progress:P0} of {Size(t.TotalBytes)}", t.Progress)
                 : null,
@@ -237,30 +238,6 @@ internal sealed class ServiceControl
             PointerOn = host.Engine.ActiveMachine == host.LocalId ? null : host.Peers.Get(host.Engine.ActiveMachine)?.Name ?? "another PC",
             Layout = DescribeLayout(s),
         };
-    }
-
-    /// <summary>
-    /// Installing an update restarts the service, which takes a few seconds: not something to do in the middle of using
-    /// the PCs together, unless the user says so.
-    /// </summary>
-    private string? UpdateWaits()
-    {
-        var engine = host.Engine;
-        if (host.Files.IsBusy || engine.IsReceivingDrag)
-        {
-            return "Files are being copied between your PCs, and updating would stop that.";
-        }
-
-        if (engine.ControlledBy is var by && by != Guid.Empty)
-        {
-            return $"{host.Peers.Get(by)?.Name ?? "Another PC"} is using this PC through Ready KVM right now. Updating sends the pointer back there, "
-                + "and this PC connects again after a few seconds.";
-        }
-
-        return engine.ActiveMachine is var active && active != host.LocalId
-            ? $"Your mouse and keyboard are on {host.Peers.Get(active)?.Name ?? "another PC"} right now. Updating brings them back to this PC, "
-                + "and the other PCs connect again after a few seconds."
-            : null;
     }
 
     /// <summary>What a report says about the service. The marks in it are those in the service's log.</summary>

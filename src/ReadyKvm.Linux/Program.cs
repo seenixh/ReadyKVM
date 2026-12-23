@@ -631,11 +631,11 @@ internal static class Program
             return 0;
         }
 
-        Func<Task<string?>>? waits = now ? null : async () => (await AskServiceAsync(dataDir, ControlCommand.Status).ConfigureAwait(false))?.Status?.UpdateWaits;
-        if (waits is not null && await waits().ConfigureAwait(false) is { } reason)
+        Console.WriteLine($"Version {version} is available.");
+        UpdateWarning? agreed = null;
+        if (!await GoAheadAsync().ConfigureAwait(false))
         {
-            Console.WriteLine($"Version {version} is available. {reason}");
-            Console.WriteLine("Run 'readykvm update' again later, or 'readykvm update --now' to install it anyway.");
+            Console.WriteLine("Not updated. Run 'readykvm update' again when you're ready ('readykvm update --now' doesn't ask).");
             return 1;
         }
 
@@ -643,8 +643,14 @@ internal static class Program
         var progress = new ConsoleProgress();
         try
         {
-            await updater.InstallAsync(update, progress, waits, CancellationToken.None).ConfigureAwait(false);
+            await updater.InstallAsync(update, progress, GoAheadAsync, CancellationToken.None).ConfigureAwait(false);
             UpdateMemory.Change(dataDir, m => m with { Installing = null }); // it's said right here
+        }
+        catch (UpdateNotNowException)
+        {
+            progress.Done();
+            Console.WriteLine("Not updated. The update is downloaded; run 'readykvm update' again when you're ready.");
+            return 1;
         }
         finally
         {
@@ -654,6 +660,32 @@ internal static class Program
 
         Console.WriteLine($"Ready KVM is updated to {version}. If its window is open, close and reopen it.");
         return 0;
+
+        // While the PCs are using each other: says what the update interrupts, and asks (no, if nobody can answer).
+        async Task<bool> GoAheadAsync()
+        {
+            if (now || (await AskServiceAsync(dataDir, ControlCommand.Status).ConfigureAwait(false))?.Status?.UpdateWarning is not { } warning
+                || agreed?.Covers(warning) == true)
+            {
+                return true;
+            }
+
+            Console.WriteLine();
+            Console.WriteLine(warning.Text);
+            if (Console.IsInputRedirected)
+            {
+                return false;
+            }
+
+            Console.Write("Update now? [y/N] ");
+            if (Console.ReadLine()?.Trim() is not { } answer || !(answer.Equals("y", StringComparison.OrdinalIgnoreCase) || answer.Equals("yes", StringComparison.OrdinalIgnoreCase)))
+            {
+                return false;
+            }
+
+            agreed = warning;
+            return true;
+        }
     }
 
     // ---- logs --------------------------------------------------------------------------------------------
@@ -745,7 +777,7 @@ internal static class Program
               key new           Make a new security key
               name [NAME]       Show or change the name other PCs see (--reset uses the computer's name)
               screen [SIZE]     Show or set the screen layout, if the pointer lands in the wrong place
-              update            Install the latest version (--check only looks for one, --now doesn't wait for a quiet moment)
+              update            Install the latest version (--check only looks for one, --now doesn't ask first while PCs are in use)
               logs [FILE]       Save the logs to one file, to send with a report about a problem
               version           Show the version
 

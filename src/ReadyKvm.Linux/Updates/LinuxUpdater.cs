@@ -55,9 +55,9 @@ internal sealed class LinuxUpdater : IUpdates
     public (bool Installed, string Text)? TakeOutcome() => UpdateMemory.TakeOutcome(_dataDir, CurrentVersion);
 
     /// <summary>Downloads, checks and installs <paramref name="update"/>. Throws, saying why, if it can't.</summary>
-    /// <param name="waits">Asked once it's downloaded: why it can't be installed right now, or null.</param>
+    /// <param name="goAhead">Asked once it's downloaded: whether to install it now.</param>
     /// <param name="ct">Stops the download. Once the installer runs, it isn't stopped any more.</param>
-    public async Task InstallAsync(UpdateInfo update, IProgress<UpdateProgress> status, Func<Task<string?>>? waits, CancellationToken ct)
+    public async Task InstallAsync(UpdateInfo update, IProgress<UpdateProgress> status, Func<Task<bool>>? goAhead, CancellationToken ct)
     {
         if (!OperatingSystem.IsLinux())
         {
@@ -94,10 +94,10 @@ internal sealed class LinuxUpdater : IUpdates
                 }
             });
             var tarball = await _checker.DownloadInstallerAsync(update, work, progress, ct).ConfigureAwait(false);
-            if (waits is not null && await waits().ConfigureAwait(false) is { } reason)
+            if (goAhead is not null && !await goAhead().ConfigureAwait(false))
             {
                 keepDownload = true;
-                throw new UpdateWaitsException(reason);
+                throw new UpdateNotNowException();
             }
 
             ct.ThrowIfCancellationRequested();

@@ -70,12 +70,34 @@ internal static class Reports
         }
 
         page.Buttons.Add(ok);
-        var owner = Application.Current.MainWindow is { IsVisible: true } window ? new WindowInteropHelper(window).Handle : IntPtr.Zero;
-        var chosen = owner == IntPtr.Zero ? Forms.TaskDialog.ShowDialog(page) : Forms.TaskDialog.ShowDialog(owner, page);
-        if (chosen == show)
+        if (Show(page) == show)
         {
             ShowInFolder(file!);
         }
+    }
+
+    /// <summary>A warning with two buttons; true if the user goes ahead. Enter and Esc don't.</summary>
+    public static bool Ask(string title, string text, string goAhead, string notNow)
+    {
+        var yes = new Forms.TaskDialogButton(goAhead);
+        var no = new Forms.TaskDialogButton(notNow);
+        var page = new Forms.TaskDialogPage
+        {
+            Caption = "Ready KVM",
+            Heading = title,
+            Text = text,
+            Icon = Forms.TaskDialogIcon.Warning,
+            AllowCancel = true,
+            Buttons = { yes, no },
+            DefaultButton = no,
+        };
+        return Show(page) == yes;
+    }
+
+    private static Forms.TaskDialogButton Show(Forms.TaskDialogPage page)
+    {
+        var owner = Application.Current.MainWindow is { IsVisible: true } window ? new WindowInteropHelper(window).Handle : IntPtr.Zero;
+        return owner == IntPtr.Zero ? Forms.TaskDialog.ShowDialog(page) : Forms.TaskDialog.ShowDialog(owner, page);
     }
 
     public static void ShowInFolder(string file) =>

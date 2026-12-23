@@ -1,12 +1,13 @@
 using ReadyKvm.Core;
 using ReadyKvm.Core.Diagnostics;
+using ReadyKvm.Core.Updates;
 using ReadyKvm.Windows.Updates;
 
 namespace ReadyKvm.App.Services;
 
 /// <summary>
-/// What the Updates card needs from Ready KVM: its settings and log, and when an update must wait. Ready KVM never
-/// updates in the middle of using your PCs, since it closes for about a minute while Setup runs.
+/// What the Updates card needs from Ready KVM: its settings and log, and the warning when an update would interrupt PCs
+/// that are using each other, since Ready KVM closes for about a minute while Setup runs.
 /// </summary>
 public sealed class KvmUpdatesHost : IUpdatesHost
 {
@@ -33,30 +34,20 @@ public sealed class KvmUpdatesHost : IUpdatesHost
         "again. Your settings, pairings and approvals are kept. Your other PCs lose this one for about a minute and connect " +
         "again by themselves.";
 
-    public string? BusyReason(bool downloaded)
+    public UpdateWarning? WouldInterrupt()
     {
-        var engine = _host.Engine;
-        var waits = downloaded ? " The update is downloaded and waits: click Download and install again then." : "";
-        if (engine.ControlledBy is var by && by != Guid.Empty)
-        {
-            return $"{NameOf(by)} is using this PC through Ready KVM right now. Updating closes Ready KVM for about a minute, " +
-                   "which would cut it off, so Ready KVM doesn't update now. Click Download and install with this PC's own keyboard " +
-                   "and mouse. (To update from here anyway, run the installer from the release page.)";
-        }
-
-        if (engine.ActiveMachine is var active && active != _host.LocalId)
-        {
-            return $"Your keyboard and mouse are on {NameOf(active)} right now, so Ready KVM doesn't update in the middle of that." +
-                   (downloaded ? " The update is downloaded and waits: click Download and install again when you're back on this PC." : "");
-        }
-
-        if (_host.Files.IsBusy || engine.IsReceivingDrag)
-        {
-            return "Files are being copied between your PCs. Ready KVM updates once they're done." + waits;
-        }
-
-        return null;
+        var warning = UpdateWarning.For(_host, "about a minute");
+        return warning is not null && _host.Engine.ControlledBy != Guid.Empty && AsksForApproval && !ServiceSetup.IsRunning()
+            ? warning with
+            {
+                Text = warning.Text + "\n\nWindows asks for administrator approval first. Only this PC's own keyboard and mouse can give it, " +
+                       "because \"Use this PC's lock screen and admin windows from other PCs\" is off in Settings.",
+            }
+            : warning;
     }
+
+    public bool Confirm(UpdateWarning warning) =>
+        Reports.Ask(UpdateWarning.Title, warning.Text, UpdateWarning.GoAhead, UpdateWarning.NotNow);
 
     public void Log(string text, bool warning = false)
     {
@@ -69,6 +60,4 @@ public sealed class KvmUpdatesHost : IUpdatesHost
             Core.Diagnostics.Log.Info(text);
         }
     }
-
-    private string NameOf(Guid id) => _host.Peers.Get(id)?.Name ?? "Another PC";
 }

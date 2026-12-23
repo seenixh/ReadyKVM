@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.CompilerServices;
+using ReadyKvm.Core.Updates;
 
 namespace ReadyKvm.Windows.Updates;
 
@@ -18,10 +19,12 @@ public interface IUpdatesHost
     /// <summary>"Check for updates automatically", kept in the app's own settings.</summary>
     bool CheckForUpdates { get; set; }
     /// <summary>
-    /// Why an update can't be installed right now (another PC is using this one, the keyboard and mouse are on another
-    /// PC, files are being copied), or null. <paramref name="downloaded"/>: asked again once the installer is here.
+    /// What installing an update right now would interrupt (another PC is using this one, the keyboard and mouse are on
+    /// another PC, files are being copied), or null.
     /// </summary>
-    string? BusyReason(bool downloaded);
+    UpdateWarning? WouldInterrupt();
+    /// <summary>Shows the warning and asks whether to update anyway.</summary>
+    bool Confirm(UpdateWarning warning);
     /// <summary>Whether Windows asks for administrator approval when Setup starts (not when the app has it already).</summary>
     bool AsksForApproval { get; }
     /// <summary>Where the tray's "Update available" sends you.</summary>
@@ -150,8 +153,8 @@ public sealed class UpdatesModel : INotifyPropertyChanged
     }
 
     public string ClickOnlyText =>
-        $"Updates are installed only when you click Download and install, because Setup needs administrator rights. {_host.AppName} " +
-        "never updates in the middle of using your PCs: it waits while another PC is using this one, while your keyboard and mouse are on another PC, and while files are being copied.";
+        "Updates are installed only when you click Download and install, because Setup needs administrator rights. If your PCs are using " +
+        $"each other or copying files right then, {_host.AppName} says what that interrupts and asks first.";
     public string CheckSendsText =>
         "Only a request to GitHub for the newest release, like opening the releases page in a browser. Nothing about you or your PCs.";
     public string RepositoryUrl => ProjectLinks.RepositoryUrl;
@@ -288,11 +291,8 @@ public sealed class UpdatesModel : INotifyPropertyChanged
             return;
         }
         if (_available is not { } release || !CanInstall) return;
-        if (_host.BusyReason(downloaded: false) is { } busy)
-        {
-            Problem = busy;
-            return;
-        }
+        UpdateWarning? agreed = null;
+        if (!GoAhead(ref agreed)) return;
 
         Problem = null;
         Progress = 0;
@@ -331,11 +331,10 @@ public sealed class UpdatesModel : INotifyPropertyChanged
             _download = null;
         }
 
-        // (The keyboard and mouse may have gone to another PC meanwhile: the verified download is used again next time.)
-        if (_host.BusyReason(downloaded: true) is { } busyNow)
+        // (The PCs may be using each other by now. If not: the verified download is used again next time.)
+        if (!GoAhead(ref agreed))
         {
-            Status = null;
-            Problem = busyNow;
+            Status = UpdateWarning.Downloaded;
             return;
         }
 
@@ -386,6 +385,19 @@ public sealed class UpdatesModel : INotifyPropertyChanged
             NotStarted("The update wasn't installed. " + (code is 7 or 8 ? GitHubUpdates.DescribeSetupExit(code, path)
                 : $"Setup ended before it started installing, for example because Windows' administrator prompt was declined (code {code})."));
         }
+    }
+
+    /// <summary>
+    /// Asks first if the update would interrupt something the user didn't agree to yet (<paramref name="agreed"/>: the
+    /// warning they went ahead after).
+    /// </summary>
+    private bool GoAhead(ref UpdateWarning? agreed)
+    {
+        if (_host.WouldInterrupt() is not { } warning || agreed?.Covers(warning) == true) return true;
+        var yes = _host.Confirm(warning);
+        _host.Log($"The update would interrupt PCs that are in use{(warning.CutsOffCopy ? " and a copy of files" : "")}: {(yes ? "installing it anyway" : "not now")}.");
+        if (yes) agreed = warning;
+        return yes;
     }
 
     /// <summary>The event Setup sets to ask the app (this process ID) to close for the update it started.</summary>

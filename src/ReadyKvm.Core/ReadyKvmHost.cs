@@ -238,6 +238,8 @@ public sealed class ReadyKvmHost : IAsyncDisposable
         {
             await Peers.DisposeAsync().ConfigureAwait(false);
         }
+
+        Engine?.ReleaseInput();
     }
 
     /// <summary>What a PC is called, also one in the layout that this PC was never connected to. Null if nobody said.</summary>
