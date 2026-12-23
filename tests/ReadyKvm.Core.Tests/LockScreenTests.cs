@@ -158,6 +158,37 @@ public class LockScreenTests
     }
 
     [Fact]
+    public async Task Programs_that_connect_and_leave_at_once_dont_stop_the_helper()
+    {
+        var pipe = UniquePipe();
+        using var cts = new CancellationTokenSource();
+        var server = new LockScreenPipeServer(pipe, () => null, _ => false, new Recorder());
+        var serverTask = Task.Run(() => server.Run(cts.Token));
+
+        // Some of these leave between the helper making its pipe and waiting on it.
+        var time = Stopwatch.StartNew();
+        await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() =>
+        {
+            while (time.ElapsedMilliseconds < 1000)
+            {
+                try
+                {
+                    using var client = new NamedPipeClientStream(".", pipe, PipeDirection.InOut);
+                    client.Connect(20);
+                }
+                catch (Exception ex) when (ex is TimeoutException or IOException)
+                {
+                    // Another one was first.
+                }
+            }
+        })));
+
+        Assert.False(serverTask.IsCompleted, serverTask.Exception?.InnerException?.Message);
+        cts.Cancel();
+        await serverTask.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
     public async Task Pipe_name_cannot_be_shared_with_another_program()
     {
         var pipe = UniquePipe();

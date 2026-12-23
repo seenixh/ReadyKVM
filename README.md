@@ -339,7 +339,7 @@ src/ReadyKvm.Linux     the readykvm command: uinput virtual devices, key mapping
 linux/                 Linux installer, systemd user service, app menu entry and package script
 docs/images/           the screenshots in this README (the Linux one is drawn by the tests, with
                        READYKVM_SCREENSHOTS set: devices-readme.png)
-tests/ReadyKvm.Core.Tests  365 unit and loopback integration tests (the Linux window's pages are drawn off-screen,
+tests/ReadyKvm.Core.Tests  366 unit and loopback integration tests (the Linux window's pages are drawn off-screen,
                        the Wayland edge capture runs against a pretend Wayland desktop, and the GNOME capture
                        against a pretend input capture portal and EI server)
 ```

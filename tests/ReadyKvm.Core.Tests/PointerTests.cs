@@ -231,13 +231,28 @@ public sealed class PointerTests : IAsyncDisposable
 
     private static async Task PushUntil(Rig rig, int dx, Guid target, int atMostMs)
     {
-        var time = Stopwatch.StartNew();
-        while (rig.Engine.ActiveMachine != target)
+        // A busy test machine can stand still between two movements, for longer than the engine lets a push pause. A hand
+        // doesn't, so the push counts from the start again after that. What the engine does with a movement does count.
+        const int standstillMs = 50, marginMs = 200;
+        var all = Stopwatch.StartNew();
+        var push = Stopwatch.StartNew();
+        var sinceLast = Stopwatch.StartNew();
+        while (true)
         {
-            rig.Mouse.Move(dx, 0);
+            if (sinceLast.ElapsedMilliseconds > standstillMs)
+            {
+                push.Restart();
+            }
 
-            // (The margin is for a busy test machine: timers there are late.)
-            Assert.True(time.ElapsedMilliseconds < atMostMs + 400, $"still held after {time.ElapsedMilliseconds} ms");
+            rig.Mouse.Move(dx, 0);
+            if (rig.Engine.ActiveMachine == target)
+            {
+                return;
+            }
+
+            Assert.True(push.ElapsedMilliseconds < atMostMs + marginMs, $"still held after a push of {push.ElapsedMilliseconds} ms");
+            Assert.True(all.ElapsedMilliseconds < 15_000, "still held after 15 s of pushing with pauses");
+            sinceLast.Restart();
             await Task.Delay(8);
         }
     }

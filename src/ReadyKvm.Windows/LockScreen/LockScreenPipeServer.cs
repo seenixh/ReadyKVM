@@ -9,6 +9,9 @@ namespace ReadyKvm.Windows.LockScreen;
 /// </summary>
 public sealed class LockScreenPipeServer
 {
+    /// <summary>ERROR_NO_DATA: a program connected and left again before the pipe started waiting for one.</summary>
+    private const int ClientAlreadyGone = unchecked((int)0x800700E8);
+
     private readonly string _pipeName;
     private readonly Func<PipeSecurity?> _security;
     private readonly Func<NamedPipeServerStream, bool> _verifyClient;
@@ -45,6 +48,10 @@ public sealed class LockScreenPipeServer
             catch (OperationCanceledException)
             {
                 return;
+            }
+            catch (IOException ex) when (ex.HResult == ClientAlreadyGone)
+            {
+                continue;
             }
 
             if (!_verifyClient(server))
