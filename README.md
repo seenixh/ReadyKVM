@@ -49,7 +49,7 @@ Drag the PCs into the places they sit on your desk.
 | Lock screen and admin windows | When a PC is locked, your other PCs can still move to it and type on its lock screen, for example to enter your PIN. They can also use its UAC prompts (*Do you want to allow this app to make changes to your device?*) and windows running as administrator, such as an admin terminal. This needs the small *Ready KVM input helper* service, which the installer adds. *Settings* turns it off and on. |
 | Sleeping PCs | A PC that goes to sleep says so, shows as *Asleep* on the others and connects again when it wakes. Wake it by pushing the pointer towards it, with its `Ctrl+Alt+F1…F4` shortcut, or with *Wake* on *Devices*, then use its lock screen as usual. Its network adapter must allow Wake-on-LAN (see [Waking a sleeping PC](#waking-a-sleeping-pc)). |
 | Lock together | Lock the PC you're sitting at (`Windows key + L`) and your other PCs lock too; *Lock all PCs* in the notification-area menu does the same. It doesn't happen when a PC locks itself after a while, goes to sleep, or is locked from another PC. *Lock all PCs together* in *Settings* turns it off. |
-| Problems and logs | Ready KVM keeps a log of errors, crashes, connections and updates. *Save logs…* puts everything a report needs into one text file and says where it is; *Report a problem…* opens a new GitHub issue. Personal details are masked before anything is written: user names and home folders, the names of PCs, networks and files, email, IP and hardware addresses, and IDs. |
+| Problems and logs | Ready KVM keeps a log of errors, crashes, connections and updates. *Save logs…* asks where to save them and puts them all in one text file; *Report a problem…* also opens a new GitHub issue to attach it to. Personal details are masked before anything is written: user names and home folders, the names of PCs, networks and files, email, IP and hardware addresses, and IDs. |
 | Settings | Its cards (*General*, *Pointer and keyboard*, *Sleeping and locking*, *Updates and source code*, *Problems and logs*, *About this PC*) scroll beside a list of them that follows the scrolling and goes to the one clicked. *Find a setting* above the list (`Ctrl+F`) finds a setting by the words on it, in its description or its shortcuts, and lights it up when you go to it. In a narrow window the list makes way for the cards. |
 | Other | Notification-area icon, start with Windows, notifications, light/dark theme, and blocking specific PCs. |
 
@@ -151,7 +151,7 @@ replaces the program and restarts the service without asking for a password. Set
 | `readykvm name [NAME \| --reset]` | Show or change the name other PCs see. |
 | `readykvm screen [SIZE \| auto]` | Set the screen layout if the pointer lands in the wrong place, e.g. `readykvm screen 2560x1440+0+0 1920x1080+2560+0`. |
 | `readykvm update [--check \| --now]` | Install the latest version (or just check for one, or don't ask first while PCs are in use). |
-| `readykvm logs [FILE]` | Save the logs and what a report needs into one file, with personal details masked. |
+| `readykvm logs [FILE]` | Save the logs to one file, with personal details masked. |
 | `readykvm` | Run in the terminal instead (stop the service first: `systemctl --user stop readykvm`). |
 
 Settings and logs are in `~/.config/readykvm`. Only your user can open that folder, which is what protects

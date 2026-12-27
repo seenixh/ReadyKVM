@@ -690,7 +690,7 @@ internal static class Program
 
     // ---- logs --------------------------------------------------------------------------------------------
 
-    /// <summary>Saves the logs to one file, to send with a report about a problem.</summary>
+    /// <summary>Saves the logs to one file.</summary>
     private static async Task<int> LogsAsync(string dataDir, string[] args)
     {
         if (args.Length > 1)
@@ -706,9 +706,8 @@ internal static class Program
 
         var service = await AskServiceAsync(dataDir, ControlCommand.Report).ConfigureAwait(false);
         LinuxReports.Save(dataDir, path, service?.Report);
-        Console.WriteLine($"The logs are saved in one file: {path}");
-        Console.WriteLine("Your personal details are masked in it. Send it to whoever is looking into the problem, or attach it to a report:");
-        Console.WriteLine($"  {AppLinks.IssuesUrl}");
+        Console.WriteLine($"Saved to {path}");
+        Console.WriteLine("Your personal details are masked in it.");
         return 0;
     }
 
@@ -778,7 +777,7 @@ internal static class Program
               name [NAME]       Show or change the name other PCs see (--reset uses the computer's name)
               screen [SIZE]     Show or set the screen layout, if the pointer lands in the wrong place
               update            Install the latest version (--check only looks for one, --now doesn't ask first while PCs are in use)
-              logs [FILE]       Save the logs to one file, to send with a report about a problem
+              logs [FILE]       Save the logs to one file
               version           Show the version
 
             Background service: systemctl --user status|restart|stop readykvm

@@ -299,8 +299,7 @@ internal sealed class SettingsViewModel : ViewModel
     public Command ShowSavedLogsCommand { get; }
 
     /// <summary>Where the logs were last saved to, while the window is open.</summary>
-    public string SavedLogsText => _savedLogs is null ? string.Empty
-        : $"The logs are saved in one file: {_savedLogs}\nSend it to whoever is looking into the problem, or attach it to a report on GitHub.";
+    public string SavedLogsText => _savedLogs is null ? string.Empty : $"Saved to {_savedLogs}";
 
     public bool HasSavedLogs => _savedLogs is not null;
 

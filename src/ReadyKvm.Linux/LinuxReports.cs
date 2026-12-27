@@ -7,7 +7,7 @@ using ReadyKvm.Linux.Control;
 
 namespace ReadyKvm.Linux;
 
-/// <summary>Saves the logs to one file to send, for the window and the "readykvm logs" command.</summary>
+/// <summary>Saves the logs to one file, for the window and the "readykvm logs" command.</summary>
 internal static class LinuxReports
 {
     /// <summary>"Ubuntu 26.04 LTS, X64, GNOME (Wayland)"</summary>
@@ -42,7 +42,7 @@ internal static class LinuxReports
             Section("The window's log", "window.log"),
             Section("The logs of updates", "update.log"),
         ]);
-        Log.Info("The logs were saved to a file, to send");
+        Log.Info("The logs were saved to a file");
 
         LogSection Section(string title, string name)
         {

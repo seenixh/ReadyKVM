@@ -465,10 +465,10 @@
                     <StackPanel>
                         <TextBlock Text="Problems and logs" Style="{StaticResource SectionTitle}" />
                         <TextBlock Style="{StaticResource Caption}"
-                                   Text="Ready KVM keeps a log of what it does and what goes wrong: errors and crashes with their details, connections, and updates. To have a problem looked at, save the logs in one file and send it, or report the problem on GitHub with the file attached." />
+                                   Text="Ready KVM keeps a log of what it does and what goes wrong: errors and crashes with their details, connections, and updates. Save logs… puts them all in one text file, wherever you choose." />
                         <WrapPanel Margin="0,12,0,0">
                             <Button Command="{Binding SaveLogsCommand}" Margin="0,0,8,8"
-                                    ToolTip="Saves the logs, with this copy's version and Windows, in one text file to send">
+                                    ToolTip="Asks where, then saves the logs there in one text file, with this copy's version and Windows">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Style="{StaticResource ButtonGlyph}" Text="&#xE74E;" />
                                     <TextBlock Text="Save logs…" />
@@ -494,7 +494,7 @@
                         </DockPanel>
                         <TextBlock Text="What the logs leave out" Style="{StaticResource SmallHeading}" Margin="0,4,0,2" />
                         <TextBlock Style="{StaticResource Caption}"
-                                   Text="Your personal details are masked before anything is written: your Windows user name and user folder, the names of your PCs and networks, email addresses, IP and hardware addresses, and IDs. Your PCs are called &lt;pc&gt;, &lt;pc-2&gt; and so on, so it stays clear which one did what. What you copy, type or drag, and the names of files, are never logged. The file is plain text, so you can read it before you send it." />
+                                   Text="Your personal details are masked before anything is written: your Windows user name and user folder, the names of your PCs and networks, email addresses, IP and hardware addresses, and IDs. Your PCs are called &lt;pc&gt;, &lt;pc-2&gt; and so on, so it stays clear which one did what. What you copy, type or drag, and the names of files, are never logged. The file is plain text, so you can read what's in it." />
                     </StackPanel>
                 </Border>
 

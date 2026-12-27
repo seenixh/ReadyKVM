@@ -12,7 +12,7 @@ using Forms = System.Windows.Forms;
 
 namespace ReadyKvm.App.Services;
 
-/// <summary>Saves the logs to one file to send, and says where that file is.</summary>
+/// <summary>Saves the logs to one file, and shows the app's messages.</summary>
 internal static class Reports
 {
     /// <summary>The Windows service and the input helper write their logs here: they don't belong to one user.</summary>
@@ -46,7 +46,7 @@ internal static class Reports
             return null;
         }
 
-        Log.Info("The logs were saved to a file, to send");
+        Log.Info("The logs were saved to a file");
         return path;
     }
 

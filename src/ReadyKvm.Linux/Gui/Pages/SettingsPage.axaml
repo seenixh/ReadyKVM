@@ -217,10 +217,10 @@
       <Border Classes="card">
         <StackPanel>
           <TextBlock Classes="cardText" Margin="0"
-                     Text="Ready KVM keeps a log of what it does and what goes wrong: errors and crashes with their details, connections, and updates. To have a problem looked at, save the logs in one file and send it, or report the problem on GitHub with the file attached." />
+                     Text="Ready KVM keeps a log of what it does and what goes wrong: errors and crashes with their details, connections, and updates. Save logs… puts them all in one text file, wherever you choose." />
           <WrapPanel Margin="0,12,0,0">
             <Button Content="Save logs…" Command="{Binding SaveLogsCommand}" Margin="0,0,8,6"
-                    ToolTip.Tip="Saves the logs, with this copy's version and system, in one text file to send" />
+                    ToolTip.Tip="Asks where, then saves the logs there in one text file, with this copy's version and system" />
             <Button Content="Report a problem…" Command="{Binding ReportProblemCommand}" Margin="0,0,8,6"
                     ToolTip.Tip="Saves the logs, then opens GitHub's form for a new issue, to attach them to (a free GitHub account is needed to post)" />
             <Button Content="Open the log folder" Command="{Binding OpenLogsCommand}" Margin="0,0,8,6" />
@@ -231,7 +231,7 @@
           </Grid>
           <TextBlock Classes="cardTitle" Text="What the logs leave out" Margin="0,12,0,0" />
           <TextBlock Classes="cardText"
-                     Text="Your personal details are masked before anything is written: your user name and home folder, the names of your PCs and networks, email addresses, IP and hardware addresses, and IDs. Your PCs are called &lt;pc&gt;, &lt;pc-2&gt; and so on, so it stays clear which one did what. What you copy, type or drag, and the names of files, are never logged. The file is plain text, so you can read it before you send it." />
+                     Text="Your personal details are masked before anything is written: your user name and home folder, the names of your PCs and networks, email addresses, IP and hardware addresses, and IDs. Your PCs are called &lt;pc&gt;, &lt;pc-2&gt; and so on, so it stays clear which one did what. What you copy, type or drag, and the names of files, are never logged. The file is plain text, so you can read what's in it." />
           <TextBlock Classes="cardTitle" Text="Recent activity" Margin="0,16,0,8" />
           <Border Classes="well" IsVisible="{Binding HasActivity}">
             <SelectableTextBlock Classes="mono" Text="{Binding Activity}" FontSize="11.5" TextWrapping="Wrap"

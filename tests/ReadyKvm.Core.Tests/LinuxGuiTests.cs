@@ -798,12 +798,21 @@ public sealed class LinuxGuiTests
         await Task.Yield();
         Assert.False(model.Settings.HasSavedLogs); // canceled
 
+        // Saving only saves: no question or suggestion about sending the file to anyone.
         desktop.SaveTo = "/home/deck/Desktop/logs.txt";
-        model.Settings.ReportProblemCommand.Execute(null);
+        model.Settings.SaveLogsCommand.Execute(null);
         await Task.Yield();
         Assert.True(model.Settings.HasSavedLogs);
-        Assert.Contains("/home/deck/Desktop/logs.txt", model.Settings.SavedLogsText);
+        Assert.Equal("Saved to /home/deck/Desktop/logs.txt", model.Settings.SavedLogsText);
         Assert.Equal(["Sharing: on"], desktop.Report);
+        Assert.Empty(desktop.Asked);
+        Assert.Empty(desktop.Opened);
+
+        // Reporting a problem is its own button: it saves them too, and opens GitHub's form.
+        desktop.SaveTo = "/home/deck/Desktop/report.txt";
+        model.Settings.ReportProblemCommand.Execute(null);
+        await Task.Yield();
+        Assert.Equal("Saved to /home/deck/Desktop/report.txt", model.Settings.SavedLogsText);
         Assert.StartsWith($"{AppLinks.IssuesUrl}/new?body=", desktop.Opened.Single());
     }
 

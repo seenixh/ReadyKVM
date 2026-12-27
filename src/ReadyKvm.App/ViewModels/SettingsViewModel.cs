@@ -223,7 +223,10 @@ public sealed class SettingsViewModel : ObservableObject
     /// <summary>Where the logs were last saved to, while the app runs: the card says so.</summary>
     public string? SavedLogsText => _savedLogs is null ? null : $"Saved to {_savedLogs}";
 
-    /// <summary>Saves the logs and says where; to report a problem, it also opens GitHub's form for a new issue.</summary>
+    /// <summary>
+    /// Asks where, and saves the logs there; the card then says where they are. To report a problem, it also opens GitHub's
+    /// form for a new issue.
+    /// </summary>
     private async Task SaveLogsAsync(bool report)
     {
         _savingLogs = true;
@@ -243,11 +246,6 @@ public sealed class SettingsViewModel : ObservableObject
                 Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
                 Reports.Say("Report a problem", $"The logs are saved in one file.\n\nIt's here: {path}\n\nGitHub's form for a new issue is opening in your "
                     + "browser (posting needs a free GitHub account). Say what happened, then drag the file into the form's box to attach it.", path);
-            }
-            else
-            {
-                Reports.Say("Logs saved", $"The logs are saved in one file.\n\nIt's here: {path}\n\nSend it to whoever is looking into the problem, or attach it to a "
-                    + "report on GitHub. Open it first if you'd like to see what's in it: your personal details are masked.", path);
             }
         }
         finally

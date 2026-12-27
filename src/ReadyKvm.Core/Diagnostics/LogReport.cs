@@ -6,9 +6,9 @@ namespace ReadyKvm.Core.Diagnostics;
 public sealed record LogSection(string Title, IReadOnlyList<string> Files);
 
 /// <summary>
-/// The logs saved to one text file, to send for a problem to be looked at: what this copy is (its version, the system, how
+/// The logs saved to one text file, for a problem to be looked at: what this copy is (its version, the system, how
 /// it's set up), then its logs. Everything in it is masked for personal details (see <see cref="LogPrivacy"/>), so it can
-/// be read before it's sent.
+/// be passed on as it is.
 /// </summary>
 public static class LogReport
 {
