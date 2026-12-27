@@ -59,14 +59,14 @@ public class AutoDisableAndTrustTests(ITestOutputHelper output)
         var networks = NetworkIdentity.GetConnectedNetworks();
         foreach (var n in networks)
         {
-            output.WriteLine($"{n.Name} -> {n.Id} via {n.Via} ({n.Category})");
+            output.WriteLine($"{n.Name} -> {n.Id} via {n.Via} ({n.Category}, identified: {n.Identified})");
         }
 
         Assert.All(networks, n => Assert.False(string.IsNullOrWhiteSpace(n.Id)));
     }
 
     [Fact]
-    public void Trusted_mode_is_active_only_on_a_trusted_private_network()
+    public void Trusted_mode_is_active_only_on_a_trusted_network()
     {
         var dir = Path.Combine(Path.GetTempPath(), "readykvm-tests", Guid.NewGuid().ToString("N"));
         try
@@ -83,11 +83,24 @@ public class AutoDisableAndTrustTests(ITestOutputHelper output)
             settings.Update(s => s.TrustedNetworkEnabled = true);
             Assert.True(monitor.IsTrustedActive);
 
-            // Windows switches the network to Public: trusted pairing pauses and says why.
+            // Windows switches the network to Public: it's still the user's own, so nothing changes.
             network = network with { Category = "Public" };
             monitor.Refresh();
+            Assert.True(monitor.IsTrustedActive);
+            Assert.Null(monitor.TrustedButPaused);
+
+            // Another network isn't trusted, whatever its type.
+            var home = network;
+            network = new NetworkDescriptor("nlm:cafe", "Cafe", "Wi-Fi", "Public");
+            monitor.Refresh();
             Assert.False(monitor.IsTrustedActive);
-            Assert.Equal("Home", monitor.TrustedButNotPrivate?.Name);
+            Assert.Null(monitor.TrustedButPaused);
+
+            // It becomes a managed network: trusted pairing pauses and says why.
+            network = home with { Category = "Domain" };
+            monitor.Refresh();
+            Assert.False(monitor.IsTrustedActive);
+            Assert.Equal("Home", monitor.TrustedButPaused?.Name);
 
             network = network with { Category = "Private" };
             monitor.Refresh();
@@ -106,6 +119,20 @@ public class AutoDisableAndTrustTests(ITestOutputHelper output)
                 // Best effort.
             }
         }
+    }
+
+    [Theory]
+    [InlineData("Private", true, true, false)]
+    [InlineData("Private", false, true, false)]
+    [InlineData("Public", true, true, true)] // most home networks: the user says whether it's theirs
+    [InlineData("Public", false, false, true)] // Windows couldn't tell it from another one
+    [InlineData("Domain", true, false, true)]
+    [InlineData(null, true, false, true)]
+    public void Own_networks_can_be_trusted_whichever_type_windows_gives_them(string? category, bool identified, bool canBeTrusted, bool asks)
+    {
+        var network = new NetworkDescriptor("nlm:n", "Network", "Ethernet", category) { Identified = identified };
+        Assert.Equal(canBeTrusted, TrustedNetworkMonitor.CanBeTrusted(network));
+        Assert.Equal(asks, TrustedNetworkMonitor.AskBeforeTrusting(network));
     }
 
     [Fact]

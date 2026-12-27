@@ -8,7 +8,7 @@ Windows 11 (Fluent) interface and more:
 
 - **Ideal for Windows and Steam Deck users.** Share one keyboard and mouse between your Windows PCs and
   your Steam Deck (in desktop mode).
-- **Trusted network pairing.** On private networks you mark as trusted, PCs find each other with no key.
+- **Trusted network pairing.** On networks you mark as trusted, PCs find each other with no key.
   You approve each new PC once, after checking that both screens show the same code.
 - **Auto-disable.** Add apps or games to a list. Sharing pauses on that PC while one of them runs and
   comes back when it closes.
@@ -39,7 +39,7 @@ Drag the PCs into the places they sit on your desk.
 | Shortcuts | `Ctrl+Alt+Home` brings the pointer back. `Ctrl+Alt+F1…F4` jumps to PC 1–4. `Ctrl+Alt+P` pauses or resumes sharing. |
 | Clipboard | Text, RTF and HTML are pushed to every PC immediately. Images (up to 24 MB) go only when no text was copied with them. Copied **files and folders** are pulled when the pointer arrives on a PC, then pasted from File Explorer; a small window shows how far a longer copy is, with *Cancel*. What a password manager marks as private stays on the PC where it was copied (*Keep copied passwords on this PC*). |
 | Drag & drop | Drag files from Explorer or the desktop across the edge and drop them anywhere on the other PC. If you let go before the copy finishes, the files go to `Downloads\Ready KVM`. |
-| Trusted network | When it's on, PCs on a trusted network that also have it on find each other without a key. Only networks Windows treats as **Private** can be trusted. Ready KVM identifies networks by their Windows network profile. |
+| Trusted network | When it's on, PCs on a trusted network that also have it on find each other without a key. It makes no difference whether Windows treats the network as Public or Private; for a Public one, Ready KVM first asks whether it's your own. Managed (domain) networks can't be trusted. Ready KVM identifies networks by their Windows network profile. |
 | Approval | A new PC arriving over the trusted network must be approved on each PC once. Both PCs show the same 6-digit code. Approved PCs are listed under *Network & security* and can be removed. |
 | Identity keys | Each PC has its own identity key and proves it on every connection. An approved PC can't be impersonated by a device that copies its name or ID. |
 | Security key | The default pairing method. Each PC has a key, and *Pair* on *Devices* takes the other PC's key. This PC remembers that key for that PC only, so PCs with different keys can all be paired, and its own key doesn't change. When you type a key, its dashes show from the start and the capitals are put in for you. Keys are stored encrypted with Windows DPAPI. |
@@ -211,8 +211,8 @@ This publishes a self-contained build, so target PCs don't need .NET, and writes
 The installer:
 
 - installs to `Program Files\Ready KVM` and adds a Start menu shortcut, plus a desktop shortcut if you want one;
-- adds a **Windows Firewall rule** for Private networks, with an optional checkbox for Public networks, so
-  you don't get firewall prompts;
+- lets Ready KVM through **Windows Firewall**, so you don't get firewall prompts. On networks Windows treats as Public,
+  only devices on the same local network are let through;
 - can make Ready KVM **start when you sign in**. This is the same setting as *Start with Windows* inside
   the app;
 - installs the **input helper** service, so your other PCs can use this PC's lock screen, UAC prompts and
@@ -263,18 +263,16 @@ or, in the copy Setup opens again, `READYKVM_TEST_AFTER` takes a step after the 
 ### First-time setup
 
 1. Run Ready KVM on every PC. If you didn't use the installer, Windows Firewall asks the first time
-   whether to allow it. Allow **private networks**. To create the rule yourself, run this in an
-   administrator PowerShell:
+   whether to allow it. Allow it for the type of network you're on, public or private. To create the rule yourself,
+   run this in an administrator PowerShell:
    ```powershell
-   New-NetFirewallRule -DisplayName "Ready KVM" -Direction Inbound -Program "C:\path\to\ReadyKVM.exe" -Profile Private -Action Allow
+   New-NetFirewallRule -DisplayName "Ready KVM" -Direction Inbound -Program "C:\path\to\ReadyKVM.exe" -Profile Private,Public -RemoteAddress LocalSubnet -Action Allow
    ```
    Ready KVM uses TCP **51900** for connections and UDP **51901** to find other PCs.
 2. Pair the PCs. Use either method:
-   - **Trusted network:** make sure Windows treats the network as **Private** (Settings → Network &
-     internet → your connection → Network profile type). Then on each PC, open *Network & security*,
-     turn on *Pair automatically on trusted networks*, and click *Trust this network*. The PCs find each
-     other and each one asks you to approve the other. Check that both show the same code, then click
-     *Allow* on both.
+   - **Trusted network:** on each PC, open *Network & security*, turn on *Pair automatically on trusted
+     networks*, and click *Trust this network*. The PCs find each other and each one asks you to approve
+     the other. Check that both show the same code, then click *Allow* on both.
    - **Security key:** on one PC, copy the key from *Network & security*. On the other PCs, click
      *Pair* next to that PC under *Devices* and enter the key. Each PC remembers the key it paired
      with, so PCs whose keys differ can all be paired.
@@ -339,7 +337,7 @@ src/ReadyKvm.Linux     the readykvm command: uinput virtual devices, key mapping
 linux/                 Linux installer, systemd user service, app menu entry and package script
 docs/images/           the screenshots in this README (the Linux one is drawn by the tests, with
                        READYKVM_SCREENSHOTS set: devices-readme.png)
-tests/ReadyKvm.Core.Tests  371 unit and loopback integration tests (the Linux window's pages are drawn off-screen,
+tests/ReadyKvm.Core.Tests  377 unit and loopback integration tests (the Linux window's pages are drawn off-screen,
                        the Wayland edge capture runs against a pretend Wayland desktop, and the GNOME capture
                        against a pretend input capture portal and EI server)
 ```

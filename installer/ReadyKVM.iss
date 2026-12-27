@@ -76,8 +76,10 @@ SetupLogging=yes
 
 #ifndef TestDir
 [Tasks]
-Name: "firewall"; Description: "Allow Ready KVM through Windows Firewall on private networks"; GroupDescription: "Network:"
-Name: "firewall\public"; Description: "Also allow it on public networks (only if Windows treats your home network as public)"; GroupDescription: "Network:"; Flags: unchecked
+Name: "firewall"; Description: "Allow Ready KVM through Windows Firewall"; GroupDescription: "Network:"
+; Before 0.10.3 this allowed it on public networks at all, from anywhere. Now "firewall" does, for the local network, so
+; this is only shown (and kept) where it was chosen then: PCs there may be connecting from outside the local network.
+Name: "firewall\public"; Description: "On networks Windows calls public, also from outside the local network"; GroupDescription: "Network:"; Flags: unchecked; Check: AllowedOnPublicBefore
 Name: "startup"; Description: "Start Ready KVM when I sign in to Windows"; GroupDescription: "Startup:"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
@@ -97,10 +99,12 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "{#RunValue}"; Flags: uninsdeletevalue
 
 [Run]
-; Replace any earlier rule (from a previous install) so upgrades don't pile up duplicates.
+; Replace any earlier rules (from a previous install) so upgrades don't pile up duplicates: this deletes all with the name.
+; Windows calls most new networks public, homes too, so both types are allowed; public ones only from the local network.
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#FirewallRule}"""; Flags: runhidden waituntilterminated; StatusMsg: "Configuring Windows Firewall..."; Tasks: firewall
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""{#FirewallRule}"" description=""Lets your other PCs connect to Ready KVM (keyboard and mouse sharing)."" dir=in action=allow program=""{app}\{#AppExe}"" enable=yes profile=private"; Flags: runhidden waituntilterminated; Tasks: firewall and not firewall\public
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""{#FirewallRule}"" description=""Lets your other PCs connect to Ready KVM (keyboard and mouse sharing)."" dir=in action=allow program=""{app}\{#AppExe}"" enable=yes profile=private,public"; Flags: runhidden waituntilterminated; Tasks: firewall\public
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""{#FirewallRule}"" description=""Lets your other PCs connect to Ready KVM (keyboard and mouse sharing)."" dir=in action=allow program=""{app}\{#AppExe}"" enable=yes profile=private"; Flags: runhidden waituntilterminated; Tasks: firewall
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""{#FirewallRule}"" description=""Lets your other PCs connect to Ready KVM (keyboard and mouse sharing)."" dir=in action=allow program=""{app}\{#AppExe}"" enable=yes profile=public remoteip=localsubnet"; Flags: runhidden waituntilterminated; Tasks: firewall and not firewall\public
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""{#FirewallRule}"" description=""Lets your other PCs connect to Ready KVM (keyboard and mouse sharing)."" dir=in action=allow program=""{app}\{#AppExe}"" enable=yes profile=public"; Flags: runhidden waituntilterminated; Tasks: firewall\public
 ; Input helper (a service, for the lock screen, UAC prompts and admin windows): on unless it was turned off in Ready KVM's settings, which an update keeps.
 Filename: "{app}\{#AppExe}"; Parameters: "--install-service"; Flags: runhidden waituntilterminated; StatusMsg: "Setting up the input helper..."; Check: InstallLockScreenHelper
 ; Start the app as the signed-in user (not elevated like the installer).
@@ -143,6 +147,18 @@ begin
 #endif
   Result := True;
 end;
+
+#ifndef TestDir
+// The last install was told to allow Ready KVM on public networks, when that was a choice of its own.
+function AllowedOnPublicBefore: Boolean;
+var
+  Tasks: String;
+begin
+  Result :=
+    RegQueryStringValue(HKLM64, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{E1291AFD-51B4-4A23-9253-CD56A0DB669F}_is1', 'Inno Setup: Selected Tasks', Tasks) and
+    (Pos('firewall\public', Lowercase(Tasks)) > 0);
+end;
+#endif
 
 function InstallLockScreenHelper: Boolean;
 begin

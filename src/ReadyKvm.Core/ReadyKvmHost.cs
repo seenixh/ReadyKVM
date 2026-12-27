@@ -203,7 +203,7 @@ public sealed class ReadyKvmHost : IAsyncDisposable
     {
         if (!TrustedNetworkMonitor.CanBeTrusted(network))
         {
-            throw new InvalidOperationException("Only networks Windows treats as Private can be trusted.");
+            throw new InvalidOperationException("This network can't be trusted.");
         }
 
         Settings.Update(s =>

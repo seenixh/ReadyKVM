@@ -21,16 +21,16 @@
                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
                         <TextBlock Text="Pair automatically on trusted networks" Style="{StaticResource CardTitle}" />
                         <TextBlock Style="{StaticResource CardDescription}"
-                                   Text="On a private network you trust, your PCs find each other without a security key. You approve each new PC once." />
+                                   Text="On a network you trust, your PCs find each other without a security key. You approve each new PC once." />
                     </StackPanel>
                     <CheckBox Grid.Column="2" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding TrustedEnabled}" />
                 </Grid>
                 <Border Margin="38,12,0,0" Padding="12,8" CornerRadius="6" Background="{DynamicResource SubtleFillColorSecondaryBrush}">
-                    <StackPanel Orientation="Horizontal">
+                    <DockPanel>
                         <Ellipse x:Name="TrustDot" Width="8" Height="8" VerticalAlignment="Center" Fill="{DynamicResource SystemFillColorNeutralBrush}" />
-                        <TextBlock Text="{Binding TrustedStatus}" Margin="10,0,0,0" TextWrapping="Wrap" FontSize="12" MaxWidth="700"
+                        <TextBlock Text="{Binding TrustedStatus}" Margin="10,0,0,0" TextWrapping="Wrap" FontSize="12"
                                    Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-                    </StackPanel>
+                    </DockPanel>
                 </Border>
             </StackPanel>
         </Border>
@@ -61,16 +61,12 @@
                                     </Border>
                                 </StackPanel>
                                 <TextBlock Text="{Binding Detail}" Style="{StaticResource CardDescription}" />
-                                <StackPanel Margin="0,8,0,0" Visibility="{Binding ShowPrivateHint, Converter={StaticResource BoolToVisibility}}">
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="&#xE7BA;" Style="{StaticResource Glyph}" FontSize="12" VerticalAlignment="Top" Margin="0,2,8,0"
-                                                   Foreground="{DynamicResource SystemFillColorCautionBrush}" />
-                                        <TextBlock Text="{Binding PrivateHint}" FontSize="12" TextWrapping="Wrap" MaxWidth="520"
-                                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-                                    </StackPanel>
-                                    <Button Content="Open Windows network settings" HorizontalAlignment="Left" Margin="20,8,0,0"
-                                            Command="{Binding OpenSettingsCommand}"
-                                            Visibility="{Binding ShowSettingsButton, Converter={StaticResource BoolToVisibility}}" />
+                                <StackPanel Orientation="Horizontal" Margin="0,8,0,0"
+                                            Visibility="{Binding ShowHint, Converter={StaticResource BoolToVisibility}}">
+                                    <TextBlock Text="&#xE7BA;" Style="{StaticResource Glyph}" FontSize="12" VerticalAlignment="Top" Margin="0,2,8,0"
+                                               Foreground="{DynamicResource SystemFillColorCautionBrush}" />
+                                    <TextBlock Text="{Binding Hint}" FontSize="12" TextWrapping="Wrap" MaxWidth="520"
+                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
                                 </StackPanel>
                             </StackPanel>
                             <Button Grid.Column="2" Content="{Binding ActionLabel}" Command="{Binding ToggleCommand}"
@@ -117,7 +113,7 @@
                 <TextBlock Text="&#xE7BA;" Style="{StaticResource Glyph}" FontSize="14" VerticalAlignment="Top" Margin="0,2,12,0"
                            Foreground="{DynamicResource SystemFillColorCautionBrush}" />
                 <TextBlock Grid.Column="1" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                           Text="Only networks Windows treats as private can be trusted. On a trusted network, a new PC can ask to connect, and you approve it once after checking that both screens show the same code. Approved PCs can use this PC's keyboard and mouse. They are recognized by their own identity key, so another device can't pose as one of them." />
+                           Text="Trust only your own network, at home or at work. On a trusted network, a new PC can ask to connect, and you approve it once after checking that both screens show the same code. Approved PCs can use this PC's keyboard and mouse. They are recognized by their own identity key, so another device can't pose as one of them." />
             </Grid>
         </Border>
 

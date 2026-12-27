@@ -52,7 +52,10 @@ public static class NetworkIdentity
                             "nlm:" + network.GetNetworkId().ToString("D"),
                             network.GetName(),
                             TryGetAdapters(network),
-                            TryGetCategory(network)));
+                            TryGetCategory(network))
+                        {
+                            Identified = IsIdentified(network),
+                        });
                     }
                     finally
                     {
@@ -128,6 +131,22 @@ public static class NetworkIdentity
         catch
         {
             return null;
+        }
+    }
+
+    /// <summary>False only when Windows says it couldn't identify the network, or is still trying to.</summary>
+    private static bool IsIdentified(INetwork network)
+    {
+        const uint identifying = 1, unidentified = 3; // NLM_NETWORK_CLASS
+        try
+        {
+            object? value = null;
+            return ((IPropertyBag)network).Read("NA_NetworkClass", ref value, IntPtr.Zero) != 0
+                || value is not (identifying or unidentified);
+        }
+        catch
+        {
+            return true;
         }
     }
 
@@ -218,6 +237,15 @@ public static class NetworkIdentity
 
         /// <summary>0 = public, 1 = private, 2 = domain.</summary>
         int GetCategory();
+    }
+
+    [ComImport]
+    [Guid("55272A00-42CB-11CE-8135-00AA004BB851")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IPropertyBag
+    {
+        [PreserveSig]
+        int Read([MarshalAs(UnmanagedType.LPWStr)] string name, [In, Out, MarshalAs(UnmanagedType.Struct)] ref object? value, IntPtr errorLog);
     }
 
     [ComImport]

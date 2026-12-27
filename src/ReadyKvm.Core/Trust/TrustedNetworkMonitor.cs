@@ -6,12 +6,14 @@ namespace ReadyKvm.Core.Trust;
 
 /// <summary>
 /// Tracks whether trusted-network pairing is currently active: the feature is turned on AND this PC is
-/// connected to a network the user marked as trusted AND Windows treats that network as Private.
-/// Re-checks whenever the network changes.
+/// connected to a network the user marked as trusted. Whether Windows treats that network as Public or Private doesn't
+/// matter: asking people to make theirs Private changed whether other PCs could reach their shared folders, since
+/// Windows keeps separate sharing settings for each. Re-checks whenever the network changes.
 /// </summary>
 public sealed class TrustedNetworkMonitor : IDisposable
 {
     public const string PrivateCategory = "Private";
+    public const string PublicCategory = "Public";
 
     private readonly SettingsStore _settings;
     private readonly Func<IReadOnlyList<NetworkDescriptor>> _source;
@@ -31,10 +33,18 @@ public sealed class TrustedNetworkMonitor : IDisposable
     public IReadOnlyList<NetworkDescriptor> CurrentNetworks => Volatile.Read(ref _current);
 
     /// <summary>
-    /// Only networks Windows treats as Private (a home or work network you control) can be trusted. Public
-    /// networks (cafés, hotels) and domain networks (shared corporate networks) cannot.
+    /// Your own network can be trusted, whichever type Windows gives it (it calls most new ones Public). Domain networks
+    /// (shared corporate networks) can't, nor can a Public one that Windows couldn't identify.
     /// </summary>
-    public static bool CanBeTrusted(NetworkDescriptor network) => network.Category == PrivateCategory;
+    public static bool CanBeTrusted(NetworkDescriptor network) => network.Category switch
+    {
+        PrivateCategory => true,
+        PublicCategory => network.Identified,
+        _ => false,
+    };
+
+    /// <summary>It could be a café's or a hotel's network, so the user is asked whether it's theirs before it's trusted.</summary>
+    public static bool AskBeforeTrusting(NetworkDescriptor network) => network.Category != PrivateCategory;
 
     public bool IsTrustedActive
     {
@@ -46,8 +56,8 @@ public sealed class TrustedNetworkMonitor : IDisposable
         }
     }
 
-    /// <summary>A network you trusted that Windows currently treats as public, which pauses trusted pairing.</summary>
-    public NetworkDescriptor? TrustedButNotPrivate
+    /// <summary>A network you trusted that can't be trusted the way it is now (see <see cref="CanBeTrusted"/>), which pauses trusted pairing.</summary>
+    public NetworkDescriptor? TrustedButPaused
     {
         get
         {

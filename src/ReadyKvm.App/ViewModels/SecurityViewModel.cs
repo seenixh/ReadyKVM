@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Input;
+using ReadyKvm.App.Services;
 using ReadyKvm.Core;
 using ReadyKvm.Core.Security;
 using ReadyKvm.Core.Trust;
@@ -72,9 +73,9 @@ public sealed class SecurityViewModel : ObservableObject
         ? "Off. PCs pair with the security key."
         : IsTrustedActive
             ? "Active. New PCs on this network that have trusted network turned on can ask to connect. You approve each one once."
-            : _host.Trust.TrustedButNotPrivate is { } network
-                ? $"On, but Windows treats \"{network.Name}\" as a public network, so automatic pairing is paused. Make it a private network in Windows settings."
-                : "On, but this PC isn't connected to a trusted network right now. Trust the current network below (it must be a private network).";
+            : _host.Trust.TrustedButPaused is { } network
+                ? $"On, but automatic pairing is paused on \"{network.Name}\". {NetworkItem.WhyNotTrusted(network)}"
+                : "On, but this PC isn't connected to a trusted network right now. Trust the current network below.";
 
     public ObservableCollection<NetworkItem> CurrentNetworks { get; } = new();
 
@@ -194,55 +195,48 @@ public sealed class NetworkItem
             network.Via is { } via ? $"Connected through {via}" : null,
             network.Category is { } category ? $"Windows treats it as a {category.ToLowerInvariant()} network" : null,
         }.Where(s => s is not null));
-        PrivateHint = network.Category switch
-        {
-            "Public" => "Only private networks can be trusted. If this is your own network, make it private in Windows settings.",
-            "Domain" => "This is a managed (domain) network, which can't be trusted. Pair your PCs with the security key instead.",
-            _ => "Windows hasn't classified this network, so it can't be trusted.",
-        };
-        ShowSettingsButton = network.Category == "Public";
-        var settingsPage = network.Via?.Contains("Wi-Fi", StringComparison.OrdinalIgnoreCase) == true
-            ? "ms-settings:network-wifi"
-            : "ms-settings:network-ethernet";
-        OpenSettingsCommand = new RelayCommand(() =>
-        {
-            try
-            {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(settingsPage) { UseShellExecute = true });
-            }
-            catch
-            {
-                // Settings app unavailable.
-            }
-        });
+        Hint = WhyNotTrusted(network);
         ToggleCommand = new RelayCommand(() =>
         {
             if (trusted)
             {
                 host.UntrustNetwork(network.Id);
             }
-            else if (CanBeTrusted)
+            else if (CanBeTrusted && (!TrustedNetworkMonitor.AskBeforeTrusting(network) || ConfirmItIsYours(network)))
             {
                 host.TrustNetwork(network);
             }
         });
     }
 
+    /// <summary>What to do instead on a network that can't be trusted.</summary>
+    public static string WhyNotTrusted(NetworkDescriptor network) => network.Category switch
+    {
+        "Domain" => "This is a managed (domain) network, which can't be trusted. Pair your PCs with the security key instead.",
+        _ => "Windows couldn't identify this network, so it can't be trusted. Pair your PCs with the security key instead.",
+    };
+
+    /// <summary>Windows calls most new networks public, a home as much as a café, so only the user can tell.</summary>
+    private static bool ConfirmItIsYours(NetworkDescriptor network) => Reports.Ask(
+        "Is this your own network?",
+        $"Windows treats \"{network.Name}\" as a public network. It does that with many home networks too, and you don't need to change it.\n\n"
+        + "Trust it only if it's yours, at home or at work. In a café or hotel, other people's devices could ask to connect to this PC. "
+        + "Nothing connects until you allow it.",
+        "Trust this network",
+        "Cancel");
+
     public string Name { get; }
 
-    /// <summary>Windows treats it as Private, so it may be trusted.</summary>
+    /// <summary>It may be trusted (see <see cref="TrustedNetworkMonitor.CanBeTrusted"/>).</summary>
     public bool CanBeTrusted { get; }
 
-    /// <summary>The trust button works: either to stop trusting, or to trust a private network.</summary>
+    /// <summary>The trust button works: either to stop trusting, or to trust it.</summary>
     public bool ActionEnabled => IsTrusted || CanBeTrusted;
 
-    public bool ShowPrivateHint => !CanBeTrusted;
+    public bool ShowHint => !CanBeTrusted;
 
-    public string PrivateHint { get; }
-
-    public bool ShowSettingsButton { get; }
-
-    public ICommand OpenSettingsCommand { get; }
+    /// <summary>Why it can't be trusted.</summary>
+    public string Hint { get; }
 
     /// <summary>Which adapter reaches this network, e.g. "Connected through Ethernet".</summary>
     public string Detail { get; }
